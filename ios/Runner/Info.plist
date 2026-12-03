@@ -47,5 +47,7 @@
 		<array>
 			<string>tel</string>
 		</array>
+		<key>NSMicrophoneUsageDescription</key>
+		<string>Job Circle needs microphone access to record voice messages in chat.</string>
 	</dict>
 </plist>

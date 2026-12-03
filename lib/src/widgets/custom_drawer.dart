@@ -11,8 +11,8 @@ import 'package:job_circle/src/provider/career_preference_provider.dart';
 import 'package:job_circle/src/provider/job_provider/job_page_provider.dart';
 import 'package:job_circle/src/provider/user_profile/user_profile_provider.dart';
 import 'package:job_circle/src/screen/career_preference.dart';
-import 'package:job_circle/src/screen/chat_message/chat_inbox_screen.dart';
 import 'package:job_circle/src/screen/faq/faq_home_screen.dart';
+import 'package:job_circle/src/screen/integrated_chat/integrated_chat_list_screen.dart';
 import 'package:job_circle/src/screen/referal_program/joiners_home_page.dart';
 import 'package:job_circle/src/screen/screening/cv_screening_screen.dart';
 import 'package:job_circle/src/screen/screening/recompute_job_screen.dart';
@@ -331,13 +331,7 @@ class _CustomDrawerState extends State<CustomDrawer> {
                 Navigator.push(
                   context,
                   MaterialPageRoute(
-                    builder: (_) => ChatInboxScreen(
-                      myId: SharedPrefsHelper.getInt(
-                        ESharedPreferences.user_id,
-                      ),
-                      myType:
-                          'JOBSEEKER', // Recruiter app me 'RECRUITER' pass karein
-                    ),
+                    builder: (_) => const IntegratedChatListScreen(),
                   ),
                 );
                 widget.onClose();

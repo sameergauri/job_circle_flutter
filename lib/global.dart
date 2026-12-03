@@ -8,10 +8,10 @@ class GlobalConstants {
   static const API_Host_one = !kIsWeb
       ? //TODO:: For App
         // ec2
-        "ec2-13-200-109-136.ap-south-1.compute.amazonaws.com:9090"
+        // "ec2-13-200-109-136.ap-south-1.compute.amazonaws.com:9090"
       // local
       // "192.168.1.103:8081"
-      // "192.168.1.101:9090"
+      "192.168.1.101:9090"
       //TODO:: For Website......
       : "api.jobcircle.co.in";
   static const ASSET_URL = "https://job-circle.s3.ap-south-1.amazonaws.com/";
@@ -49,6 +49,8 @@ class GlobalConstants {
   static const mobileOTPUrl = '$_baseurl/api/v1/auth/email/send-mobile-otp';
   static const verifyMobileUrl =
       '$_baseurl/api/v1/auth/email/verify-mobile-otp';
+  // Silent access-token refresh (used when a protected call gets a 401).
+  static const authRefreshUrl = '$_baseurl/api/v1/auth/refresh';
   //
   //
   // TODO:: Business Api's
@@ -223,11 +225,27 @@ class GlobalConstants {
       "$_baseurl/api/master-screening-question/v1/getAll";
   //
   //
-  // TODO:: Chat
+  // TODO:: Integrated Chat (REST + STOMP over WebSocket)
+  // Placeholder paths until the backend's real endpoints are confirmed —
+  // swap these for the actual paths once /ws-chat etc. are live.
   //
-  static const _chatBaseUrl = '$_baseurl/api/v1/chat-messages';
-  static const chatInboxUrl = '$_chatBaseUrl/inbox';
-  static const chatStartConversationUrl = '$_chatBaseUrl/conversation/start';
-  static const chatConversationUrl = '$_chatBaseUrl/conversation/';
-  static const chatSendMessageUrl = '$_chatBaseUrl/send';
+  static const _wsBaseUrl = "wss://api.jobcircle.co.in";
+  //static const _socketUrl = 'api.jobcircle.co.in';
+  // STOMP endpoint the backend exposes the chat socket on.
+  static const integratedChatWsUrl = '$_wsBaseUrl/ws-chat';
+
+  // Some backend mediaUrls come back relative to this host (e.g.
+  // "/api/v1/chat/files/1/xyz.jpg") instead of an absolute URL — needed to
+  // resolve them for display/download.
+  static const integratedChatMediaHostUrl = _baseurl;
+  static const _integratedChatBaseUrl = '$_baseurl/api/v1/chat';
+  static const integratedChatConversationsUrl =
+      '$_integratedChatBaseUrl/conversations';
+  static const integratedChatDirectConversationUrl =
+      '$_integratedChatBaseUrl/conversations/direct';
+  // Append "<conversationId>/messages" / "<conversationId>/read".
+  static const integratedChatConversationUrl =
+      '$_integratedChatBaseUrl/conversations/';
+  // Append "<userId>/presence".
+  static const integratedChatUserPresenceUrl = '$_integratedChatBaseUrl/users/';
 }

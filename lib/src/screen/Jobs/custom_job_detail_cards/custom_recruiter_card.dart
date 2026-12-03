@@ -3,13 +3,12 @@ import 'package:flutter_phone_direct_caller/flutter_phone_direct_caller.dart';
 import 'package:job_circle/custom_icon_url.dart';
 import 'package:job_circle/global.dart';
 import 'package:job_circle/src/constants/colors.dart';
-import 'package:job_circle/src/constants/enum.dart';
-import 'package:job_circle/src/screen/chat_message/chat_conversation_screen.dart';
-import 'package:job_circle/src/services/chat_message/chat_api_service.dart';
-import 'package:job_circle/src/utils/shared_preference/shared_preference.dart';
+import 'package:job_circle/src/provider/integrated_chat/integrated_chat_provider.dart';
+import 'package:job_circle/src/screen/integrated_chat/integrated_chat_detail_screen.dart';
 import 'package:job_circle/src/widgets/button/custom_call_sms_button.dart';
 import 'package:job_circle/src/widgets/text/custom_text.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class RecruiterDetailsCard extends StatelessWidget {
@@ -143,9 +142,6 @@ class RecruiterDetailsCard extends StatelessWidget {
                         await launchUrl(Uri.parse(whatsappUrl)); */
                         openChatWithRecruiter(
                           context: context,
-                          jobseekerId: SharedPrefsHelper.getInt(
-                            ESharedPreferences.user_id,
-                          ),
                           recruiterId: recruiterid,
                           recruiterName: recruiterName,
                         );
@@ -171,7 +167,6 @@ class RecruiterDetailsCard extends StatelessWidget {
 
   Future<void> openChatWithRecruiter({
     required BuildContext context,
-    required int jobseekerId,
     required int recruiterId,
     required String recruiterName,
     String? recruiterAvatar,
@@ -185,12 +180,10 @@ class RecruiterDetailsCard extends StatelessWidget {
     );
 
     try {
-      // 1. Backend API se conversationId fetch ya create karein
-      final int conversationId = await ChatApiService.startOrGetConversation(
-        jobseekerId: jobseekerId,
-        recruiterId: recruiterId,
-        jobId: jobId,
-      );
+      // 1. Backend se (ya naya banakar) direct conversation fetch karein
+      final conversation = await context
+          .read<IntegratedChatProvider>()
+          .startDirectConversation(targetUserId: recruiterId, jobId: jobId);
 
       if (context.mounted) {
         Navigator.pop(context); // Dialog close karein
@@ -199,14 +192,11 @@ class RecruiterDetailsCard extends StatelessWidget {
         Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (_) => ChatRoomScreen(
-              conversationId: conversationId,
-              myId: jobseekerId,
-              myType: 'JOBSEEKER',
-              otherPartyId: recruiterId,
-              otherPartyType: 'RECRUITER',
-              otherPartyName: recruiterName,
-              otherPartyAvatar: recruiterAvatar,
+            builder: (_) => IntegratedChatDetailScreen(
+              conversationId: conversation.id,
+              title: recruiterName,
+              avatarUrl: recruiterAvatar,
+              receiverId: recruiterId,
               jobId: jobId,
             ),
           ),

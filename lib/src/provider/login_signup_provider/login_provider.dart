@@ -235,8 +235,15 @@ class LoginProvider extends ChangeNotifier {
         );
         await SharedPrefsHelper.setPreference(
           ESharedPreferences.user_token,
-          data['token'],
+          data['accessToken'] ?? data['token'],
         );
+        final refreshToken = data['refreshToken'];
+        if (refreshToken != null && refreshToken.toString().isNotEmpty) {
+          await SharedPrefsHelper.setPreference(
+            ESharedPreferences.refresh_token,
+            refreshToken.toString(),
+          );
+        }
         await SharedPrefsHelper.setPreference(
           ESharedPreferences.user_selected_lcoation,
           '',

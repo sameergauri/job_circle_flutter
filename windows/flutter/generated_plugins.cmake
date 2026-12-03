@@ -4,10 +4,13 @@
 
 list(APPEND FLUTTER_PLUGIN_LIST
   app_links
+  audioplayers_windows
+  emoji_picker_flutter
   flutter_inappwebview_windows
   pdfx
   permission_handler_windows
   printing
+  record_windows
   share_plus
   url_launcher_windows
 )
