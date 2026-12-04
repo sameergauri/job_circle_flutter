@@ -65,6 +65,8 @@ dependencies:
   emoji_picker_flutter: ^4.3.0
   record: ^7.2.0
   audioplayers: ^6.1.0
+  # For integrated chat contact sync (device phonebook read/add/edit)
+  flutter_contacts: ^2.6.0
 
 dependency_overrides:
    file_picker: ^12.1.3

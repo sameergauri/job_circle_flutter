@@ -2,12 +2,17 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_contacts/flutter_contacts.dart' show PermissionStatus;
 import 'package:job_circle/src/constants/enum.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_conversation_model.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_enums.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_message_model.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_presence_model.dart';
+import 'package:job_circle/src/model/integrated_chat/chat_request_model.dart';
+import 'package:job_circle/src/model/integrated_chat/synced_contact_model.dart';
 import 'package:job_circle/src/services/auth/token_refresh_service.dart';
+import 'package:job_circle/src/services/integrated_chat/contact_cache_service.dart';
+import 'package:job_circle/src/services/integrated_chat/device_contact_service.dart';
 import 'package:job_circle/src/services/integrated_chat/integrated_chat_api_service.dart';
 import 'package:job_circle/src/services/integrated_chat/integrated_chat_socket_service.dart';
 import 'package:job_circle/src/utils/shared_preference/shared_preference.dart';
@@ -44,6 +49,12 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
   List<ChatConversation> _conversations = [];
   List<ChatConversation> get conversations => _conversations;
 
+  /// Sum of every conversation's `unreadCount` — drives the unread badge
+  /// on the chat icon wherever it's shown outside the chat list itself
+  /// (e.g. the home page AppBar).
+  int get totalUnreadCount =>
+      _conversations.fold(0, (sum, c) => sum + c.unreadCount);
+
   bool _isLoadingConversations = false;
   bool get isLoadingConversations => _isLoadingConversations;
 
@@ -68,6 +79,42 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
   // ---- Presence (online / last seen) ----
   final Map<int, ChatPresence> _presenceByUserId = {};
   ChatPresence? presenceFor(int userId) => _presenceByUserId[userId];
+
+  // ---- Contact sync (New Chat screen) ----
+  List<SyncedContact> _contacts = [];
+  List<SyncedContact> get contacts => _contacts;
+
+  /// True only while there's nothing cached yet to show (first-ever open,
+  /// or permission was never granted) — a background refresh of an
+  /// already-populated list never flips this, so it never blanks the
+  /// screen the user is looking at.
+  bool _isLoadingContacts = false;
+  bool get isLoadingContacts => _isLoadingContacts;
+
+  bool _isSyncingContacts = false;
+  bool get isSyncingContacts => _isSyncingContacts;
+
+  /// Null until the first permission check/request; lets the UI tell
+  /// "never asked yet" apart from an actual denial.
+  PermissionStatus? _contactsPermissionStatus;
+  PermissionStatus? get contactsPermissionStatus => _contactsPermissionStatus;
+
+  bool get contactsPermissionDenied =>
+      _contactsPermissionStatus != null &&
+      _contactsPermissionStatus != PermissionStatus.granted &&
+      _contactsPermissionStatus != PermissionStatus.limited;
+
+  DateTime? _contactsSyncedAt;
+
+  // ---- Chat requests (Bell badge + Chat Requests screen) ----
+  List<IncomingChatRequest> _incomingRequests = [];
+  List<IncomingChatRequest> get incomingRequests => _incomingRequests;
+
+  int _pendingRequestCount = 0;
+  int get pendingRequestCount => _pendingRequestCount;
+
+  bool _isLoadingIncomingRequests = false;
+  bool get isLoadingIncomingRequests => _isLoadingIncomingRequests;
 
   List<ChatMessage> messagesFor(int conversationId) =>
       _messagesByConversation[conversationId] ?? const [];
@@ -110,6 +157,19 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
     );
 
     await loadConversations();
+    unawaited(loadIncomingRequests());
+  }
+
+  /// Lightweight alternative to [init] for screens that only need the
+  /// unread/request badge counts (e.g. the home page) and shouldn't pay
+  /// for a live socket connection just for that — pure REST, never
+  /// touches the socket. Safe to call even after [init] already ran (or
+  /// runs later): it only ever reads [_currentUserId], never overwrites a
+  /// live connection.
+  Future<void> refreshBadgeCounts() async {
+    _currentUserId ??= SharedPrefsHelper.getInt(ESharedPreferences.user_id);
+    if (_currentUserId == null || _currentUserId == 0) return;
+    await Future.wait([loadConversations(), loadIncomingRequests()]);
   }
 
   /// Call after a fresh login (new token saved) to clear the expired-auth
@@ -153,6 +213,13 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
     _socket.reconnectIfNeeded();
     if (_openConversationId != null) {
       loadInitialMessages(_openConversationId!);
+    }
+    // Catches the "denied contacts permission, went to Android App
+    // Settings, granted it there, came back" path — without this, nothing
+    // else ever re-asks, so the New Chat screen would stay on the denied
+    // state until the user manually pulls to refresh.
+    if (contactsPermissionDenied) {
+      unawaited(refreshContacts());
     }
   }
 
@@ -564,10 +631,57 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
       case 'STATUS':
         _applyStatusUpdate(data);
         break;
+      case 'CHAT_REQUEST':
+        _handleIncomingChatRequestEvent(data);
+        break;
+      case 'CHAT_REQUEST_ACCEPTED':
+        _handleChatRequestAcceptedEvent(data);
+        break;
       case 'MESSAGE':
       default:
         _applyIncomingMessage(ChatMessage.fromJson(data));
     }
+  }
+
+  /// `/user/queue/messages` event `CHAT_REQUEST` — someone just sent the
+  /// signed-in user a request; bumps the Bell badge live.
+  void _handleIncomingChatRequestEvent(Map<String, dynamic> data) {
+    try {
+      final request = IncomingChatRequest.fromJson(data);
+      if (_incomingRequests.any((r) => r.requestId == request.requestId)) {
+        return;
+      }
+      _incomingRequests.insert(0, request);
+      _pendingRequestCount++;
+      notifyListeners();
+    } catch (_) {
+      // Malformed event — nothing to apply, next loadIncomingRequests()
+      // call will reconcile the real state.
+    }
+  }
+
+  /// `/user/queue/messages` event `CHAT_REQUEST_ACCEPTED` — a request the
+  /// signed-in user sent just got accepted; flips that contact to
+  /// CONNECTED and surfaces the new conversation immediately.
+  void _handleChatRequestAcceptedEvent(Map<String, dynamic> data) {
+    final requestId = data['requestId'];
+    final conversationId = data['conversationId'];
+    final contactIndex = _contacts.indexWhere(
+      (c) => c.requestId != null && c.requestId == requestId,
+    );
+    if (contactIndex != -1) {
+      _contacts[contactIndex] = _contacts[contactIndex].copyWith(
+        relationship: ContactRelationship.connected,
+        conversationId: conversationId is int ? conversationId : null,
+      );
+      _persistContactCache();
+    }
+    if (data['conversation'] is Map<String, dynamic>) {
+      _upsertConversation(
+        ChatConversation.fromJson(data['conversation'] as Map<String, dynamic>),
+      );
+    }
+    notifyListeners();
   }
 
   /// `/user/queue/errors` payload: `{"type":"ERROR","data":{"errorCode":
@@ -704,6 +818,276 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
     if (index != 0) {
       final moved = _conversations.removeAt(index);
       _conversations.insert(0, moved);
+    }
+  }
+
+  void _upsertConversation(ChatConversation conversation) {
+    final index = _conversations.indexWhere((c) => c.id == conversation.id);
+    if (index == -1) {
+      _conversations.insert(0, conversation);
+    } else {
+      _conversations[index] = conversation;
+    }
+  }
+
+  // ---- Contact sync (New Chat screen) ----
+
+  void _persistContactCache() {
+    if (_currentUserId == null) return;
+    ContactCacheService.write(
+      _currentUserId!,
+      _contacts,
+      _contactsSyncedAt ?? DateTime.now(),
+    );
+  }
+
+  /// Shows cached contacts instantly (0 ms open), then syncs in the
+  /// background if the cache is empty or older than
+  /// [ContactCacheService.staleAfter] — never blocks an already-populated
+  /// screen behind a full loader.
+  Future<void> loadContactsSmooth() async {
+    if (_currentUserId == null) return;
+    final snapshot = await ContactCacheService.read(_currentUserId!);
+    _contacts = snapshot.contacts;
+    _contactsSyncedAt = snapshot.syncedAt;
+    notifyListeners();
+
+    if (_contacts.isEmpty) {
+      await refreshContacts();
+    } else if (ContactCacheService.isStale(_contactsSyncedAt)) {
+      unawaited(refreshContacts());
+    }
+  }
+
+  /// Re-reads the device phonebook, syncs it with the backend and
+  /// persists the merged result. Used for the first-ever load, the
+  /// Refresh action and pull-to-refresh. Only shows the full-screen loader
+  /// when there's nothing on screen yet — once contacts are showing, a
+  /// refresh runs quietly behind [isSyncingContacts] instead.
+  Future<void> refreshContacts() async {
+    if (_currentUserId == null) return;
+    final showLoader = _contacts.isEmpty;
+    if (showLoader) _isLoadingContacts = true;
+    _isSyncingContacts = true;
+    notifyListeners();
+
+    try {
+      final loaded = await DeviceContactService.loadAll();
+      _contactsPermissionStatus = loaded.permissionStatus;
+      if (!loaded.permissionGranted || loaded.contacts.isEmpty) return;
+      final device = loaded.contacts;
+
+      final phones = device.map((c) => c.normalizedPhone).toSet().toList();
+      final matches = await IntegratedChatApiService.syncContacts(phones);
+      final byPhone = <String, Map<String, dynamic>>{};
+      for (final match in matches) {
+        final key = (match['normalizedPhone'] ?? match['phone'] ?? '')
+            .toString();
+        if (key.isNotEmpty) byPhone[key] = match;
+      }
+
+      final merged = <String, SyncedContact>{};
+      for (final deviceContact in device) {
+        final match = byPhone[deviceContact.normalizedPhone];
+        merged[deviceContact.normalizedPhone] = match == null
+            ? deviceContact
+            : SyncedContact.fromMatchJson(
+                match,
+                deviceContactId: deviceContact.deviceContactId,
+                displayName: deviceContact.displayName,
+              );
+      }
+      _contacts = merged.values.toList()
+        ..sort(
+          (a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()),
+        );
+      _contactsSyncedAt = DateTime.now();
+      _persistContactCache();
+    } catch (_) {
+      // Keep whatever was already shown (cache or previous sync); the
+      // Refresh action / pull-to-refresh can be tried again.
+    } finally {
+      _isLoadingContacts = false;
+      _isSyncingContacts = false;
+      notifyListeners();
+    }
+  }
+
+  /// `POST /api/v1/chat/requests` for a CAN_REQUEST contact. Updates just
+  /// that contact in place instead of a full resync. Rethrows on failure
+  /// so the tile's own button can show a retry affordance.
+  Future<void> sendChatRequest(SyncedContact contact) async {
+    if (contact.userId == null) return;
+    final result = await IntegratedChatApiService.sendChatRequest(
+      contact.userId!,
+    );
+    final index = _contacts.indexWhere(
+      (c) => c.normalizedPhone == contact.normalizedPhone,
+    );
+    if (index != -1) {
+      _contacts[index] = _contacts[index].copyWith(
+        relationship: result.isConnected
+            ? ContactRelationship.connected
+            : ContactRelationship.requestSent,
+        requestId: result.requestId,
+        conversationId: result.conversationId ?? result.conversation?.id,
+      );
+      _persistContactCache();
+    }
+    if (result.conversation != null) _upsertConversation(result.conversation!);
+    notifyListeners();
+  }
+
+  /// Accepts or cancels an incoming request (REQUEST_RECEIVED on a contact
+  /// tile, or from [ChatRequestsScreen]). Returns the result so the caller
+  /// can navigate straight into the new conversation on accept.
+  Future<ChatRequestResult> respondToRequest({
+    required int requestId,
+    required bool accept,
+  }) async {
+    final result = await IntegratedChatApiService.respondToChatRequest(
+      requestId: requestId,
+      accept: accept,
+    );
+
+    _incomingRequests.removeWhere((r) => r.requestId == requestId);
+    if (_pendingRequestCount > 0) _pendingRequestCount--;
+
+    final contactIndex = _contacts.indexWhere(
+      (c) => c.requestId == requestId,
+    );
+    if (contactIndex != -1) {
+      _contacts[contactIndex] = accept
+          ? _contacts[contactIndex].copyWith(
+              relationship: ContactRelationship.connected,
+              conversationId:
+                  result.conversationId ?? result.conversation?.id,
+            )
+          : _contacts[contactIndex].copyWith(
+              relationship: ContactRelationship.canRequest,
+              clearRequestId: true,
+            );
+      _persistContactCache();
+    }
+    if (accept && result.conversation != null) {
+      _upsertConversation(result.conversation!);
+    }
+    notifyListeners();
+    return result;
+  }
+
+  /// Adds a brand-new device contact, then syncs just that number with the
+  /// backend so its registration status shows up without a full resync.
+  Future<bool> addContact({required String name, required String phone}) async {
+    final deviceContactId = await DeviceContactService.addContact(
+      name: name,
+      phone: phone,
+    );
+    if (deviceContactId == null) return false;
+    await _syncSingleNumber(
+      phone,
+      displayName: name,
+      deviceContactId: deviceContactId,
+    );
+    return true;
+  }
+
+  /// Edits an existing device contact's name/number, then re-syncs that
+  /// number the same way [addContact] does.
+  Future<bool> editContact({
+    required String deviceContactId,
+    required String name,
+    required String phone,
+  }) async {
+    final edited = await DeviceContactService.editContact(
+      deviceContactId: deviceContactId,
+      name: name,
+      phone: phone,
+    );
+    if (!edited) return false;
+    await _syncSingleNumber(
+      phone,
+      displayName: name,
+      deviceContactId: deviceContactId,
+    );
+    return true;
+  }
+
+  /// Opens the SMS invite composer for a NOT_REGISTERED contact. Routed
+  /// through the provider (rather than the screen calling
+  /// [DeviceContactService] directly) so every device/API touchpoint for
+  /// this feature goes through one place.
+  Future<bool> inviteContact(String phone) => DeviceContactService.sendInviteSms(phone);
+
+  /// Opens the device's app-settings page — used by the New Chat screen's
+  /// "Open Settings" action when the contacts permission is
+  /// permanently denied/restricted, where re-requesting shows no dialog.
+  Future<void> openContactsSettings() => DeviceContactService.openSettings();
+
+  /// Updates the cache instantly with the name/number just saved on-device
+  /// (so the user sees it right away), then syncs just that number with
+  /// the backend so its userId/relationship fills in without a full
+  /// resync.
+  Future<void> _syncSingleNumber(
+    String phone, {
+    required String displayName,
+    String? deviceContactId,
+  }) async {
+    final normalized = ContactCacheService.normalizePhone(phone);
+    final localIndex = deviceContactId == null
+        ? -1
+        : _contacts.indexWhere((c) => c.deviceContactId == deviceContactId);
+    final localEntry = SyncedContact(
+      deviceContactId: deviceContactId ?? normalized,
+      displayName: displayName,
+      phone: phone,
+      normalizedPhone: normalized,
+    );
+    if (localIndex != -1) {
+      _contacts[localIndex] = localEntry;
+    } else {
+      _contacts.insert(0, localEntry);
+    }
+    notifyListeners();
+
+    try {
+      final matches = await IntegratedChatApiService.syncContacts([
+        normalized,
+      ]);
+      if (matches.isNotEmpty) {
+        final matched = SyncedContact.fromMatchJson(
+          matches.first,
+          deviceContactId: localEntry.deviceContactId,
+          displayName: displayName,
+        );
+        final i = _contacts.indexWhere(
+          (c) => c.deviceContactId == localEntry.deviceContactId,
+        );
+        if (i != -1) _contacts[i] = matched;
+      }
+    } catch (_) {
+      // On-device save already succeeded; the next full refresh will
+      // catch up the backend match if this call failed.
+    }
+    _persistContactCache();
+    notifyListeners();
+  }
+
+  // ---- Chat requests (Bell badge + Chat Requests screen) ----
+
+  Future<void> loadIncomingRequests() async {
+    _isLoadingIncomingRequests = true;
+    notifyListeners();
+    try {
+      final page = await IntegratedChatApiService.getIncomingRequests();
+      _incomingRequests = page.requests;
+      _pendingRequestCount = page.pendingCount;
+    } catch (_) {
+      // Keep whatever was already shown; the screen's own retry/pull will
+      // try again.
+    } finally {
+      _isLoadingIncomingRequests = false;
+      notifyListeners();
     }
   }
 

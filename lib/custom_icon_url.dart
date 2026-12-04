@@ -263,6 +263,8 @@ class CustomIconUrl {
       'https://cdn-icons-png.flaticon.com/128/3917/3917480.png';
   static const faqicon =
       'https://cdn-icons-png.flaticon.com/128/2618/2618540.png';
+  static const messageicon =
+      'https://cdn-icons-png.flaticon.com/128/9821/9821623.png';
 }
 
 class CustomAssetUrl {

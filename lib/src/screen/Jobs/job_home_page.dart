@@ -1,6 +1,7 @@
 // ignore_for_file: unnecessary_null_comparison, unused_element, deprecated_member_use
 // ignore_for_file: todo
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -14,10 +15,13 @@ import 'package:job_circle/src/model/job_model/job_filter_model.dart';
 import 'package:job_circle/src/model/job_model/job_home_page_model.dart';
 import 'package:job_circle/src/provider/business_job/business_job_provider.dart';
 import 'package:job_circle/src/provider/business_page/business_comapny_provider.dart';
+import 'package:job_circle/src/provider/integrated_chat/integrated_chat_provider.dart';
 import 'package:job_circle/src/provider/job_provider/job_page_provider.dart';
 import 'package:job_circle/src/screen/Jobs/job_detail_page.dart';
 import 'package:job_circle/src/screen/business_ats/business_ats_home_screen.dart';
 import 'package:job_circle/src/screen/business_job/Job_post_master_page.dart';
+import 'package:job_circle/src/screen/integrated_chat/chat_requests_screen.dart';
+import 'package:job_circle/src/screen/integrated_chat/integrated_chat_list_screen.dart';
 import 'package:job_circle/src/services/navigation/navigation_services.dart';
 import 'package:job_circle/src/utils/shared_preference/shared_preference.dart';
 import 'package:job_circle/src/widgets/button/custom_full_size_button.dart';
@@ -48,14 +52,35 @@ class _JobHomePageState extends State<JobHomePage> {
   ];
   String? selectedCity;
   bool showCityDropdown = false;
+  Timer? _badgeCountsTimer;
 
   @override
   void initState() {
     super.initState();
     _initializeCity();
+    // Lightweight alternative to IntegratedChatProvider.init(): just the
+    // REST calls behind the unread/request badge counts, no socket. Most
+    // users on this screen never open chat at all, so holding a live
+    // WebSocket connection (+ heartbeats every 10s) open for all of them
+    // just to show a badge isn't worth it — the chat screens themselves
+    // still call init() and get the real live connection. Poll every 30s
+    // so the badge stays reasonably fresh while this tab is around
+    // (IndexedStack keeps it mounted even when another tab is showing).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      context.read<IntegratedChatProvider>().refreshBadgeCounts();
+    });
+    _badgeCountsTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      context.read<IntegratedChatProvider>().refreshBadgeCounts();
+    });
     /*   WidgetsBinding.instance.addPostFrameCallback((_) {
       Provider.of<JobProvider>(context, listen: false).fetchRecomendJob();
     }); */
+  }
+
+  @override
+  void dispose() {
+    _badgeCountsTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _initializeCity() async {
@@ -107,7 +132,10 @@ class _JobHomePageState extends State<JobHomePage> {
       selectedCompany = approvedCompanies.first;
     } else {
       if (!context.mounted) return;
-      selectedCompany = await _showCompanyPickerMenu(context, approvedCompanies);
+      selectedCompany = await _showCompanyPickerMenu(
+        context,
+        approvedCompanies,
+      );
     }
 
     if (selectedCompany == null) return;
@@ -190,7 +218,7 @@ class _JobHomePageState extends State<JobHomePage> {
         selectedMyJobSubTab = available.isNotEmpty ? available.first : 'Active';
       }
     });
-   if (selectedTab == "Recommended Jobs") {
+    if (selectedTab == "Recommended Jobs") {
       final provider = Provider.of<JobProvider>(context, listen: false);
       if (provider.recommendedJobs.isEmpty) {
         provider.fetchRecomendJob();
@@ -344,7 +372,7 @@ class _JobHomePageState extends State<JobHomePage> {
         final isLoading = jobProvider.isLoading;
         // final selectedCityFromProvider = jobProvider.selectedCity;
         final userData = jobProvider.userData;
-       final availableTabs =
+        final availableTabs =
             (jobProvider.isAiOverallEnabled &&
                 jobProvider.recommendedJobs.isNotEmpty)
             ? ["Recommended Jobs", ...getAvailableTabs(jobs)]
@@ -415,7 +443,116 @@ class _JobHomePageState extends State<JobHomePage> {
                   ),
                 ),
                 actions: [
-                 /*  IconButton(
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8.0),
+                    child: Row(
+                      children: [
+                        Consumer<IntegratedChatProvider>(
+                          builder: (context, provider, _) => InkWell(
+                            onTap: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => const ChatRequestsScreen(),
+                                ),
+                              );
+                            },
+                            child: Stack(
+                              alignment: Alignment.center,
+                              children: [
+                                Icon(
+                                  Icons.notifications_outlined,
+                                  color: customColors.headingColor,
+                                ),
+                                if (provider.pendingRequestCount > 0)
+                                  Positioned(
+                                    top: 8,
+                                    right: 8,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 5,
+                                        vertical: 1,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFDC2626),
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      constraints: const BoxConstraints(
+                                        minWidth: 16,
+                                      ),
+                                      child: customText(
+                                        title: provider.pendingRequestCount > 99
+                                            ? '99+'
+                                            : '${provider.pendingRequestCount}',
+                                        fontSize: 10,
+                                        color: Colors.white,
+                                        textAlign: TextAlign.center,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        SizedBox(width: 10),
+                        Consumer<IntegratedChatProvider>(
+                          builder: (context, provider, _) => InkWell(
+                            onTap: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) =>
+                                      const IntegratedChatListScreen(),
+                                ),
+                              );
+                            },
+                            child: Stack(
+                              alignment: Alignment.center,
+                              children: [
+                                CustomNetworkImage(
+                                  height: 24,
+                                  width: 24,
+                                  imageUrl: CustomIconUrl.messageicon,
+                                  defaultIcon: Icons.error_outline,
+                                ),
+                                /*  Icon(
+                                  Icons.chat_bubble_outline_outlined,
+                                  color: customColors.subtitleTextColor,
+                                ), */
+                                if (provider.totalUnreadCount > 0)
+                                  Positioned(
+                                    top: 8,
+                                    right: 8,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 5,
+                                        vertical: 1,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFDC2626),
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      constraints: const BoxConstraints(
+                                        minWidth: 16,
+                                      ),
+                                      child: customText(
+                                        title: provider.totalUnreadCount > 99
+                                            ? '99+'
+                                            : '${provider.totalUnreadCount}',
+                                        fontSize: 10,
+                                        color: Colors.white,
+                                        textAlign: TextAlign.center,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  /*  IconButton(
                     onPressed: () {
                       NavigationService.push(ChatListScreen());
                     },
@@ -652,7 +789,7 @@ class _JobHomePageState extends State<JobHomePage> {
           );
   }
 
-Widget _buildRecommendedJobsList(
+  Widget _buildRecommendedJobsList(
     JobProvider jobProvider,
     UserData? userData,
   ) {

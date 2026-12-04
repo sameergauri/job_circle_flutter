@@ -311,7 +311,7 @@ class _CustomDrawerState extends State<CustomDrawer> {
                 widget.onClose();
               },
             ),
-            CustomListTile(
+           /*  CustomListTile(
               contentPadding: EdgeInsets.only(left: 10, right: 10),
               dense: true,
               minLeadingWidth: 0.0,
@@ -336,7 +336,7 @@ class _CustomDrawerState extends State<CustomDrawer> {
                 );
                 widget.onClose();
               },
-            ),
+            ), */
             CustomListTile(
               contentPadding: const EdgeInsets.only(left: 10, right: 10),
               dense: true,

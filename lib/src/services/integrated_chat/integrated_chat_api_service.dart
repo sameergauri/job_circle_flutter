@@ -9,6 +9,7 @@ import 'package:job_circle/src/model/integrated_chat/chat_enums.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_media_upload_model.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_message_model.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_presence_model.dart';
+import 'package:job_circle/src/model/integrated_chat/chat_request_model.dart';
 import 'package:job_circle/src/services/auth/token_refresh_service.dart';
 import 'package:job_circle/src/utils/shared_preference/shared_preference.dart';
 
@@ -316,5 +317,129 @@ class IntegratedChatApiService {
     await file.create(recursive: true);
     await file.writeAsBytes(response.bodyBytes);
     return file;
+  }
+
+  /// Submits device phone numbers for backend matching. Chunked at 2000
+  /// per call (comfortably under the backend's 5000-per-request limit) so
+  /// a huge phonebook never sends one oversized request; returns every
+  /// chunk's `matches[]` merged into one list.
+  static Future<List<Map<String, dynamic>>> syncContacts(
+    List<String> phones,
+  ) async {
+    final deduped = phones.toSet().toList();
+    final matches = <Map<String, dynamic>>[];
+    for (var i = 0; i < deduped.length; i += 2000) {
+      final end = (i + 2000 < deduped.length) ? i + 2000 : deduped.length;
+      final chunk = deduped.sublist(i, end);
+      final response = await _sendWithRefresh(
+        () => http
+            .post(
+              Uri.parse(GlobalConstants.integratedChatContactsSyncUrl),
+              headers: _authHeaders(
+                extra: {'Content-Type': 'application/json', 'Accept': '*/*'},
+              ),
+              body: jsonEncode({'phones': chunk}),
+            )
+            .timeout(_kRestTimeout),
+      );
+      if (response.statusCode != 200) {
+        throw Exception(
+          'Failed to sync contacts. Status: ${response.statusCode}, Body: ${response.body}',
+        );
+      }
+      final decoded = _unwrap(response);
+      final data = decoded['resultData'] ?? decoded['data'] ?? decoded;
+      final list = _extractList(data is Map ? data['matches'] : null);
+      matches.addAll(list.cast<Map<String, dynamic>>());
+    }
+    return matches;
+  }
+
+  /// `POST /api/v1/chat/requests` — sends a chat request to [receiverId].
+  static Future<ChatRequestResult> sendChatRequest(int receiverId) async {
+    final response = await _sendWithRefresh(
+      () => http
+          .post(
+            Uri.parse(GlobalConstants.integratedChatRequestsUrl),
+            headers: _authHeaders(
+              extra: {'Content-Type': 'application/json', 'Accept': '*/*'},
+            ),
+            body: jsonEncode({'receiverId': receiverId}),
+          )
+          .timeout(_kRestTimeout),
+    );
+    if (response.statusCode == 200 || response.statusCode == 201) {
+      final decoded = _unwrap(response);
+      final data = decoded['resultData'] ?? decoded['data'] ?? decoded;
+      return ChatRequestResult.fromJson(data as Map<String, dynamic>);
+    }
+    throw Exception(
+      'Failed to send chat request. Status: ${response.statusCode}, Body: ${response.body}',
+    );
+  }
+
+  /// `GET /api/v1/chat/requests/incoming` — pending requests sent TO the
+  /// signed-in user, plus the total pending count that drives the Bell
+  /// badge.
+  static Future<IncomingRequestsPage> getIncomingRequests({
+    int page = 0,
+    int size = 50,
+  }) async {
+    final uri = Uri.parse(GlobalConstants.integratedChatIncomingRequestsUrl)
+        .replace(
+          queryParameters: {'page': page.toString(), 'size': size.toString()},
+        );
+    final response = await _sendWithRefresh(
+      () => http
+          .get(uri, headers: _authHeaders(extra: {'Accept': '*/*'}))
+          .timeout(_kRestTimeout),
+    );
+    if (response.statusCode == 200) {
+      final decoded = _unwrap(response);
+      final data =
+          (decoded['resultData'] ?? decoded['data'] ?? decoded)
+              as Map<String, dynamic>;
+      final list = _extractList(data['requests']);
+      return IncomingRequestsPage(
+        pendingCount: data['pendingCount'] is int ? data['pendingCount'] as int : 0,
+        hasMore: data['hasMore'] == true,
+        requests: list
+            .map((e) => IncomingChatRequest.fromJson(e as Map<String, dynamic>))
+            .toList(),
+      );
+    }
+    throw Exception(
+      'Failed to load chat requests. Status: ${response.statusCode}, Body: ${response.body}',
+    );
+  }
+
+  /// `POST /api/v1/chat/requests/{requestId}/respond` with
+  /// `{"action": "ACCEPT"}` or `{"action": "CANCEL"}`.
+  static Future<ChatRequestResult> respondToChatRequest({
+    required int requestId,
+    required bool accept,
+  }) async {
+    final uri = Uri.parse(
+      '${GlobalConstants.integratedChatRequestUrl}$requestId/respond',
+    );
+    final response = await _sendWithRefresh(
+      () => http
+          .post(
+            uri,
+            headers: _authHeaders(
+              extra: {'Content-Type': 'application/json', 'Accept': '*/*'},
+            ),
+            body: jsonEncode({'action': accept ? 'ACCEPT' : 'CANCEL'}),
+          )
+          .timeout(_kRestTimeout),
+    );
+    if (response.statusCode == 200 || response.statusCode == 201) {
+      final decoded = _unwrap(response);
+      final data = decoded['resultData'] ?? decoded['data'] ?? decoded;
+      return ChatRequestResult.fromJson(data as Map<String, dynamic>);
+    }
+    throw Exception(
+      'Failed to respond to chat request. Status: ${response.statusCode}, Body: ${response.body}',
+    );
   }
 }

@@ -8,10 +8,10 @@ class GlobalConstants {
   static const API_Host_one = !kIsWeb
       ? //TODO:: For App
         // ec2
-        // "ec2-13-200-109-136.ap-south-1.compute.amazonaws.com:9090"
-      // local
-      // "192.168.1.103:8081"
-      "192.168.1.101:9090"
+        "ec2-13-200-109-136.ap-south-1.compute.amazonaws.com:9090"
+        // local
+        // "192.168.1.103:8081"
+        // "192.168.1.101:9090"
       //TODO:: For Website......
       : "api.jobcircle.co.in";
   static const ASSET_URL = "https://job-circle.s3.ap-south-1.amazonaws.com/";
@@ -248,4 +248,16 @@ class GlobalConstants {
       '$_integratedChatBaseUrl/conversations/';
   // Append "<userId>/presence".
   static const integratedChatUserPresenceUrl = '$_integratedChatBaseUrl/users/';
+
+  // ---- Contact sync & chat requests ----
+  // POST body: { "phones": [...] }.
+  static const integratedChatContactsSyncUrl =
+      '$_integratedChatBaseUrl/contacts/sync';
+  // POST body: { "receiverId": ... }.
+  static const integratedChatRequestsUrl = '$_integratedChatBaseUrl/requests';
+  // GET, append "?page=&size=".
+  static const integratedChatIncomingRequestsUrl =
+      '$_integratedChatBaseUrl/requests/incoming';
+  // Append "<requestId>/respond".
+  static const integratedChatRequestUrl = '$_integratedChatBaseUrl/requests/';
 }

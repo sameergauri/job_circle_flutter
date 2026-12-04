@@ -72,14 +72,15 @@ class _IntegratedChatDetailScreenState
   final Set<String> _preparingAudioIds = {};
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _provider = context.read<IntegratedChatProvider>();
-  }
-
-  @override
   void initState() {
     super.initState();
+    // Was previously assigned in didChangeDependencies(), which Flutter
+    // can call more than once on the same State (observed with Android's
+    // predictive back gesture on the hardware back button, which doesn't
+    // happen with a plain Navigator.pop() from the AppBar) — a second call
+    // threw on this being `late final` and already set. initState() is
+    // guaranteed to run exactly once, so it can't double-assign.
+    _provider = context.read<IntegratedChatProvider>();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       context.read<IntegratedChatProvider>().openConversation(
         widget.conversationId,

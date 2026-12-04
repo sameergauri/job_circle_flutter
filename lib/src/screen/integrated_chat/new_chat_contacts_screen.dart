@@ -1,0 +1,568 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_contacts/flutter_contacts.dart' show PermissionStatus;
+import 'package:job_circle/global.dart';
+import 'package:job_circle/src/constants/colors.dart';
+import 'package:job_circle/src/model/integrated_chat/synced_contact_model.dart';
+import 'package:job_circle/src/provider/integrated_chat/integrated_chat_provider.dart';
+import 'package:job_circle/src/screen/integrated_chat/integrated_chat_detail_screen.dart';
+import 'package:job_circle/src/widgets/text/custom_text.dart';
+import 'package:job_circle/src/widgets/text_field/custom_text_fielld_for_all.dart';
+import 'package:provider/provider.dart';
+
+/// Device contacts merged with their Job Circle registration status —
+/// start a chat with someone already connected, send/accept a request, or
+/// invite someone who isn't on the app yet. Backed by
+/// [IntegratedChatProvider]'s smooth local contact cache, so this screen
+/// never opens to a blank loader once anything has been cached before.
+class NewChatContactsScreen extends StatefulWidget {
+  const NewChatContactsScreen({super.key});
+
+  @override
+  State<NewChatContactsScreen> createState() => _NewChatContactsScreenState();
+}
+
+class _NewChatContactsScreenState extends State<NewChatContactsScreen> {
+  final _searchController = TextEditingController();
+  String _query = '';
+  final Set<String> _busyNumbers = {};
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      context.read<IntegratedChatProvider>().loadContactsSmooth();
+    });
+    _searchController.addListener(() {
+      setState(() => _query = _searchController.text.trim().toLowerCase());
+    });
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  List<SyncedContact> _filter(List<SyncedContact> contacts) {
+    if (_query.isEmpty) return contacts;
+    return contacts
+        .where(
+          (c) =>
+              c.label.toLowerCase().contains(_query) ||
+              c.phone.contains(_query),
+        )
+        .toList();
+  }
+
+  void _openChat(SyncedContact contact) {
+    if (contact.userId == null || contact.conversationId == null) return;
+    // Replace this screen in the stack instead of pushing on top of it —
+    // back from the chat should land on the chat list (whoever opened
+    // this contacts screen), not bounce back through the contacts list.
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (_) => IntegratedChatDetailScreen(
+          conversationId: contact.conversationId!,
+          title: contact.label,
+          avatarUrl: contact.profileImageUrl,
+          receiverId: contact.userId!,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _request(SyncedContact contact) async {
+    setState(() => _busyNumbers.add(contact.normalizedPhone));
+    try {
+      await context.read<IntegratedChatProvider>().sendChatRequest(contact);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Could not send request: $e')));
+    } finally {
+      if (mounted) {
+        setState(() => _busyNumbers.remove(contact.normalizedPhone));
+      }
+    }
+  }
+
+  Future<void> _respond(SyncedContact contact, {required bool accept}) async {
+    if (contact.requestId == null) return;
+    setState(() => _busyNumbers.add(contact.normalizedPhone));
+    final provider = context.read<IntegratedChatProvider>();
+    try {
+      final result = await provider.respondToRequest(
+        requestId: contact.requestId!,
+        accept: accept,
+      );
+      if (!mounted) return;
+      final conversationId = result.conversationId ?? result.conversation?.id;
+      if (accept && conversationId != null) {
+        // Same as the Chat button — replace this screen so back goes to
+        // the chat list, not back through the contacts list.
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(
+            builder: (_) => IntegratedChatDetailScreen(
+              conversationId: conversationId,
+              title: contact.label,
+              avatarUrl: contact.profileImageUrl,
+              receiverId: contact.userId ?? 0,
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Could not ${accept ? 'accept' : 'cancel'} request: $e',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _busyNumbers.remove(contact.normalizedPhone));
+      }
+    }
+  }
+
+  Future<void> _invite(SyncedContact contact) async {
+    final opened = await context.read<IntegratedChatProvider>().inviteContact(
+      contact.phone,
+    );
+    if (!opened && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open the SMS app')),
+      );
+    }
+  }
+
+  Future<void> _showContactSheet({SyncedContact? editing}) async {
+    final colors = context.appColors;
+    final nameController = TextEditingController(
+      text: editing?.displayName ?? '',
+    );
+    final phoneController = TextEditingController(text: editing?.phone ?? '');
+
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: colors.bottomsheetbgColor,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (sheetContext) {
+        return Padding(
+          padding: EdgeInsets.only(
+            left: 20,
+            right: 20,
+            top: 20,
+            bottom: 20 + MediaQuery.of(sheetContext).viewInsets.bottom,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              customText(
+                title: editing == null ? 'Add Contact' : 'Edit Contact',
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+                color: colors.headingColor,
+              ),
+              const SizedBox(height: 16),
+              CustomTextFieldforAll(controller: nameController, hint: 'Name'),
+              const SizedBox(height: 12),
+              CustomTextFieldforAll(
+                controller: phoneController,
+                hint: 'Phone number',
+                isNumber: true,
+              ),
+              const SizedBox(height: 20),
+              ElevatedButton(
+                onPressed: () {
+                  if (nameController.text.trim().isEmpty ||
+                      phoneController.text.trim().isEmpty) {
+                    return;
+                  }
+                  // Close the keyboard before popping the sheet — closing
+                  // both at once races the keyboard-resize animation
+                  // against the sheet's own slide-down/dismiss animation.
+                  FocusScope.of(sheetContext).unfocus();
+                  Navigator.pop(sheetContext, true);
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: colors.selectedNavTabColor,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  minimumSize: const Size.fromHeight(46),
+                  elevation: 0,
+                ),
+                child: customText(
+                  title: 'Save',
+                  color: colors.buttonTextColor,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+
+    final name = nameController.text.trim();
+    final phone = phoneController.text.trim();
+    nameController.dispose();
+    phoneController.dispose();
+
+    if (saved != true || !mounted) return;
+    final provider = context.read<IntegratedChatProvider>();
+    final ok = editing == null
+        ? await provider.addContact(name: name, phone: phone)
+        : await provider.editContact(
+            deviceContactId: editing.deviceContactId,
+            name: name,
+            phone: phone,
+          );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? 'Contact saved'
+              : 'Could not save contact — check contacts permission',
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.appColors;
+
+    return Scaffold(
+      backgroundColor: colors.bgColor,
+      appBar: AppBar(
+        backgroundColor: colors.appbarColor,
+        elevation: 0,
+        iconTheme: IconThemeData(color: colors.headingColor),
+        title: customText(
+          title: 'New Chat',
+          fontSize: 16,
+          fontWeight: FontWeight.bold,
+          color: colors.headingColor,
+        ),
+        actions: [
+          Consumer<IntegratedChatProvider>(
+            builder: (context, provider, _) => IconButton(
+              tooltip: 'Refresh',
+              icon: provider.isSyncingContacts
+                  ? SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: colors.headingColor,
+                      ),
+                    )
+                  : Icon(Icons.refresh, color: colors.headingColor),
+              onPressed: provider.isSyncingContacts
+                  ? null
+                  : provider.refreshContacts,
+            ),
+          ),
+          IconButton(
+            tooltip: 'Add Contact',
+            icon: Icon(Icons.person_add_alt_1, color: colors.headingColor),
+            onPressed: () => _showContactSheet(),
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: CustomTextFieldforAll(
+              isGmail: true,
+              controller: _searchController,
+              hint: 'Search contacts',
+              isSearch: true,
+            ),
+          ),
+          Expanded(
+            child: Consumer<IntegratedChatProvider>(
+              builder: (context, provider, _) {
+                if (provider.isLoadingContacts && provider.contacts.isEmpty) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+
+                final filtered = _filter(provider.contacts);
+                if (filtered.isEmpty) {
+                  // Permission denied and "granted but this device has 0
+                  // contacts" are different states — conflating them into
+                  // one message would tell someone who already tapped
+                  // "Allow" to go allow access again.
+                  final permissionDenied = provider.contactsPermissionDenied;
+                  final message = provider.contacts.isNotEmpty
+                      ? 'No matches'
+                      : permissionDenied
+                      ? 'Contacts permission is needed to find people you know on Job Circle'
+                      : 'No contacts found on this device';
+
+                  return Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          customText(
+                            title: message,
+                            color: colors.subTitleColor,
+                            textAlign: TextAlign.center,
+                          ),
+                          if (permissionDenied &&
+                              provider.contacts.isEmpty) ...[
+                            const SizedBox(height: 12),
+                            ElevatedButton(
+                              onPressed: () {
+                                final status =
+                                    provider.contactsPermissionStatus;
+                                if (status ==
+                                        PermissionStatus.permanentlyDenied ||
+                                    status == PermissionStatus.restricted) {
+                                  provider.openContactsSettings();
+                                } else {
+                                  provider.refreshContacts();
+                                }
+                              },
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: colors.selectedNavTabColor,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                elevation: 0,
+                              ),
+                              child: customText(
+                                title:
+                                    provider.contactsPermissionStatus ==
+                                            PermissionStatus
+                                                .permanentlyDenied ||
+                                        provider.contactsPermissionStatus ==
+                                            PermissionStatus.restricted
+                                    ? 'Open Settings'
+                                    : 'Allow Access',
+                                color: colors.buttonTextColor,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  );
+                }
+
+                final registered = filtered
+                    .where(
+                      (c) =>
+                          c.relationship != ContactRelationship.notRegistered,
+                    )
+                    .toList();
+                final notRegistered = filtered
+                    .where(
+                      (c) =>
+                          c.relationship == ContactRelationship.notRegistered,
+                    )
+                    .toList();
+
+                return RefreshIndicator(
+                  onRefresh: provider.refreshContacts,
+                  child: ListView(
+                    children: [
+                      if (registered.isNotEmpty) ...[
+                        _sectionHeader('On Job Circle', colors),
+                        ...registered.map((c) => _contactTile(c, colors)),
+                      ],
+                      if (notRegistered.isNotEmpty) ...[
+                        _sectionHeader('Invite to Job Circle', colors),
+                        ...notRegistered.map((c) => _contactTile(c, colors)),
+                      ],
+                      const SizedBox(height: 16),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _sectionHeader(String title, AppColors colors) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
+    child: customText(
+      title: title,
+      fontSize: 12,
+      fontWeight: FontWeight.w600,
+      color: colors.subTitleColor,
+    ),
+  );
+
+  Widget _avatarInitial(SyncedContact contact, AppColors colors) => customText(
+    title: contact.label.isNotEmpty ? contact.label[0].toUpperCase() : '?',
+    color: colors.chatIconColor,
+    fontWeight: FontWeight.bold,
+  );
+
+  Widget _contactTile(SyncedContact contact, AppColors colors) {
+    final busy = _busyNumbers.contains(contact.normalizedPhone);
+    final avatar = contact.profileImageUrl;
+    return ListTile(
+      leading: CircleAvatar(
+        backgroundColor: colors.chatIconColor?.withValues(alpha: 0.15),
+        // backgroundImage has no error-widget fallback — a dead/forbidden
+        // URL (this backend returns some as private S3 keys) would just
+        // leave a blank circle instead of the initials. Image.network's
+        // own errorBuilder, clipped into the circle, actually recovers.
+        child: (avatar != null && avatar.isNotEmpty)
+            ? ClipOval(
+                child: Image.network(
+                  "${GlobalConstants.Image_url}$avatar",
+                  width: 40,
+                  height: 40,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => _avatarInitial(contact, colors),
+                ),
+              )
+            : _avatarInitial(contact, colors),
+      ),
+      title: customText(
+        title: contact.label,
+        fontWeight: FontWeight.w600,
+        color: colors.headingColor,
+      ),
+      subtitle: customText(
+        title: contact.phone,
+        fontSize: 12,
+        color: colors.subTitleColor,
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (busy)
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 8),
+              child: SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            )
+          else
+            _actionFor(contact, colors),
+          PopupMenuButton<String>(
+            icon: Icon(Icons.more_vert, color: colors.subTitleColor, size: 20),
+            onSelected: (_) => _showContactSheet(editing: contact),
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'edit', child: Text('Edit')),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _actionFor(SyncedContact contact, AppColors colors) {
+    switch (contact.relationship) {
+      case ContactRelationship.connected:
+        return _pillButton(
+          'Chat',
+          background: colors.selectedNavTabColor,
+          textColor: colors.buttonTextColor,
+          onTap: () => _openChat(contact),
+        );
+      case ContactRelationship.requestSent:
+        return _pillButton(
+          'Requested',
+          background: colors.bottomsheerCard1Color,
+          textColor: colors.subTitleColor,
+          onTap: null,
+        );
+      case ContactRelationship.requestReceived:
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextButton(
+              onPressed: () => _respond(contact, accept: false),
+              child: customText(
+                title: 'Cancel',
+                color: colors.subTitleColor,
+                fontSize: 12,
+              ),
+            ),
+            _pillButton(
+              'Accept',
+              background: colors.selectedNavTabColor,
+              textColor: colors.buttonTextColor,
+              onTap: () => _respond(contact, accept: true),
+            ),
+          ],
+        );
+      case ContactRelationship.canRequest:
+        return _pillButton(
+          'Request',
+          background: colors.selectedNavTabColor,
+          textColor: colors.buttonTextColor,
+          onTap: () => _request(contact),
+        );
+      case ContactRelationship.notRegistered:
+        return _pillButton(
+          'Invite',
+          background: Colors.transparent,
+          textColor: colors.selectedNavTabColor,
+          onTap: () => _invite(contact),
+          outlined: true,
+        );
+    }
+  }
+
+  Widget _pillButton(
+    String label, {
+    Color? background,
+    Color? textColor,
+    required VoidCallback? onTap,
+    bool outlined = false,
+  }) {
+    return SizedBox(
+      height: 32,
+      child: ElevatedButton(
+        onPressed: onTap,
+        style: ElevatedButton.styleFrom(
+          backgroundColor: background,
+          disabledBackgroundColor: background,
+          foregroundColor: textColor,
+          disabledForegroundColor: textColor,
+          elevation: 0,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(8),
+            side: outlined && textColor != null
+                ? BorderSide(color: textColor)
+                : BorderSide.none,
+          ),
+        ),
+        child: customText(
+          title: label,
+          color: textColor,
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+}

@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:job_circle/src/constants/colors.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_conversation_model.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_enums.dart';
 import 'package:job_circle/src/provider/integrated_chat/integrated_chat_provider.dart';
 import 'package:job_circle/src/screen/integrated_chat/integrated_chat_detail_screen.dart';
+import 'package:job_circle/src/screen/integrated_chat/new_chat_contacts_screen.dart';
 import 'package:job_circle/src/widgets/text/custom_text.dart';
 import 'package:provider/provider.dart';
 
@@ -16,12 +19,26 @@ class IntegratedChatListScreen extends StatefulWidget {
 }
 
 class _IntegratedChatListScreenState extends State<IntegratedChatListScreen> {
+  Timer? _refreshTimer;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       context.read<IntegratedChatProvider>().init();
     });
+    // Backup for the live socket push: if a message/request notification
+    // ever doesn't make it through live, this catches it up within 15s
+    // instead of requiring a manual pull-to-refresh.
+    _refreshTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+      context.read<IntegratedChatProvider>().loadConversations();
+    });
+  }
+
+  @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    super.dispose();
   }
 
   String _timeLabel(DateTime? dt) {
@@ -74,9 +91,55 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen> {
           color: colors.headingColor,
         ),
         actions: [
+          /* Consumer<IntegratedChatProvider>(
+            builder: (context, provider, _) => Stack(
+              alignment: Alignment.center,
+              children: [
+                IconButton(
+                  tooltip: 'Chat requests',
+                  icon: Icon(
+                    Icons.notifications_outlined,
+                    color: colors.headingColor,
+                  ),
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const ChatRequestsScreen(),
+                    ),
+                  ),
+                ),
+                if (provider.pendingRequestCount > 0)
+                  Positioned(
+                    top: 8,
+                    right: 8,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 1,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFDC2626),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      constraints: const BoxConstraints(minWidth: 16),
+                      child: customText(
+                        title: provider.pendingRequestCount > 99
+                            ? '99+'
+                            : '${provider.pendingRequestCount}',
+                        fontSize: 10,
+                        color: Colors.white,
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ), */
           Consumer<IntegratedChatProvider>(
             builder: (context, provider, _) => IconButton(
-              tooltip: provider.socketConnected ? 'Connected' : 'Reconnecting...',
+              tooltip: provider.socketConnected
+                  ? 'Connected'
+                  : 'Reconnecting...',
               icon: Icon(
                 Icons.circle,
                 size: 10,
@@ -89,13 +152,24 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen> {
           ),
         ],
       ),
+      floatingActionButton: FloatingActionButton(
+        backgroundColor: colors.selectedNavTabColor,
+        tooltip: 'New Chat',
+        onPressed: () => Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const NewChatContactsScreen()),
+        ),
+        child: const Icon(Icons.chat, color: Colors.white),
+      ),
       body: Consumer<IntegratedChatProvider>(
         builder: (context, provider, _) {
-          if (provider.isLoadingConversations && provider.conversations.isEmpty) {
+          if (provider.isLoadingConversations &&
+              provider.conversations.isEmpty) {
             return const Center(child: CircularProgressIndicator());
           }
 
-          if (provider.conversationsError != null && provider.conversations.isEmpty) {
+          if (provider.conversationsError != null &&
+              provider.conversations.isEmpty) {
             return Center(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -136,14 +210,17 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen> {
 
                 return ListTile(
                   leading: CircleAvatar(
-                    backgroundColor: colors.chatIconColor?.withValues(alpha: 0.15),
-                    backgroundImage:
-                        (avatar != null && avatar.isNotEmpty)
+                    backgroundColor: colors.chatIconColor?.withValues(
+                      alpha: 0.15,
+                    ),
+                    backgroundImage: (avatar != null && avatar.isNotEmpty)
                         ? NetworkImage(avatar)
                         : null,
                     child: (avatar == null || avatar.isEmpty)
                         ? customText(
-                            title: title.isNotEmpty ? title[0].toUpperCase() : '?',
+                            title: title.isNotEmpty
+                                ? title[0].toUpperCase()
+                                : '?',
                             color: colors.chatIconColor,
                             fontWeight: FontWeight.bold,
                           )
@@ -197,7 +274,9 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen> {
                           title: title,
                           avatarUrl: avatar,
                           receiverId:
-                              conversation.otherParticipant(currentUserId)?.userId ??
+                              conversation
+                                  .otherParticipant(currentUserId)
+                                  ?.userId ??
                               0,
                           jobId: conversation.jobId,
                         ),
