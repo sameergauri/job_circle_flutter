@@ -9,6 +9,8 @@ import 'package:job_circle/src/widgets/text/custom_text.dart';
 import 'package:job_circle/src/widgets/text_field/custom_text_fielld_for_all.dart';
 import 'package:provider/provider.dart';
 
+enum _ContactsTab { circle, phone }
+
 /// Device contacts merged with their Job Circle registration status —
 /// start a chat with someone already connected, send/accept a request, or
 /// invite someone who isn't on the app yet. Backed by
@@ -25,6 +27,7 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen> {
   final _searchController = TextEditingController();
   String _query = '';
   final Set<String> _busyNumbers = {};
+  _ContactsTab _activeTab = _ContactsTab.circle;
 
   @override
   void initState() {
@@ -33,7 +36,7 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen> {
       context.read<IntegratedChatProvider>().loadContactsSmooth();
     });
     _searchController.addListener(() {
-      setState(() => _query = _searchController.text.trim().toLowerCase());
+      setState(() => _query = _searchController.text.trim());
     });
   }
 
@@ -41,17 +44,6 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen> {
   void dispose() {
     _searchController.dispose();
     super.dispose();
-  }
-
-  List<SyncedContact> _filter(List<SyncedContact> contacts) {
-    if (_query.isEmpty) return contacts;
-    return contacts
-        .where(
-          (c) =>
-              c.label.toLowerCase().contains(_query) ||
-              c.phone.contains(_query),
-        )
-        .toList();
   }
 
   void _openChat(SyncedContact contact) {
@@ -130,6 +122,22 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen> {
     }
   }
 
+  Future<void> _withdraw(SyncedContact contact) async {
+    setState(() => _busyNumbers.add(contact.normalizedPhone));
+    try {
+      await context.read<IntegratedChatProvider>().withdrawChatRequest(contact);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Could not withdraw request: $e')));
+    } finally {
+      if (mounted) {
+        setState(() => _busyNumbers.remove(contact.normalizedPhone));
+      }
+    }
+  }
+
   Future<void> _invite(SyncedContact contact) async {
     final opened = await context.read<IntegratedChatProvider>().inviteContact(
       contact.phone,
@@ -141,12 +149,14 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen> {
     }
   }
 
-  Future<void> _showContactSheet({SyncedContact? editing}) async {
+  /// Add Contact only now — the per-row "Edit" entry point is gone (3-dot
+  /// is Withdrawn-only now), but Add Contact itself wasn't asked to be
+  /// removed, so this (and the AppBar button that calls it, currently
+  /// commented out same as before this change) stays available.
+  Future<void> _showContactSheet() async {
     final colors = context.appColors;
-    final nameController = TextEditingController(
-      text: editing?.displayName ?? '',
-    );
-    final phoneController = TextEditingController(text: editing?.phone ?? '');
+    final nameController = TextEditingController();
+    final phoneController = TextEditingController();
 
     final saved = await showModalBottomSheet<bool>(
       context: context,
@@ -168,7 +178,7 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               customText(
-                title: editing == null ? 'Add Contact' : 'Edit Contact',
+                title: 'Add Contact',
                 fontSize: 16,
                 fontWeight: FontWeight.bold,
                 color: colors.headingColor,
@@ -220,14 +230,10 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen> {
     phoneController.dispose();
 
     if (saved != true || !mounted) return;
-    final provider = context.read<IntegratedChatProvider>();
-    final ok = editing == null
-        ? await provider.addContact(name: name, phone: phone)
-        : await provider.editContact(
-            deviceContactId: editing.deviceContactId,
-            name: name,
-            phone: phone,
-          );
+    final ok = await context.read<IntegratedChatProvider>().addContact(
+      name: name,
+      phone: phone,
+    );
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -240,6 +246,45 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen> {
     );
   }
 
+  /// Only re-sets state if the tab actually needs to change — never calls
+  /// setState unconditionally from build().
+  void _fallBackToPhoneIfTabInvalid(IntegratedChatProvider provider) {
+    if (_activeTab != _ContactsTab.circle || provider.hasCircleContacts) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() => _activeTab = _ContactsTab.phone);
+    });
+  }
+
+  /// Same underline-tab look as [IntegratedChatListScreen]'s inbox tabs —
+  /// bold heading-colored text with a short red bar when selected, muted
+  /// regular-weight text with no bar otherwise.
+  Widget _tabItem(String label, _ContactsTab tab, AppColors colors) {
+    final selected = _activeTab == tab;
+    return Padding(
+      padding: const EdgeInsets.only(right: 24),
+      child: InkWell(
+        onTap: () => setState(() => _activeTab = tab),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            customText(
+              title: label,
+              fontSize: 14,
+              fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+              color: selected ? colors.headingColor : colors.subTitleColor,
+            ),
+            const SizedBox(height: 6),
+            Container(
+              height: 2,
+              width: 26,
+              color: selected ? const Color(0xFFE53935) : Colors.transparent,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.appColors;
@@ -247,16 +292,20 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen> {
     return Scaffold(
       backgroundColor: colors.bgColor,
       appBar: AppBar(
+        titleSpacing: 0.0,
         backgroundColor: colors.appbarColor,
         elevation: 0,
         iconTheme: IconThemeData(color: colors.headingColor),
-        title: customText(
-          title: 'New Chat',
-          fontSize: 16,
-          fontWeight: FontWeight.bold,
-          color: colors.headingColor,
+        title: Padding(
+          padding: const EdgeInsets.only(right: 10),
+          child: CustomTextFieldforAll(
+            isGmail: true,
+            controller: _searchController,
+            hint: 'Search by name or number',
+            isSearch: true,
+          ),
         ),
-        actions: [
+        /*  actions: [
           Consumer<IntegratedChatProvider>(
             builder: (context, provider, _) => IconButton(
               tooltip: 'Refresh',
@@ -280,126 +329,153 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen> {
             icon: Icon(Icons.person_add_alt_1, color: colors.headingColor),
             onPressed: () => _showContactSheet(),
           ),
-        ],
+        ], */
       ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: CustomTextFieldforAll(
-              isGmail: true,
-              controller: _searchController,
-              hint: 'Search contacts',
-              isSearch: true,
-            ),
-          ),
-          Expanded(
-            child: Consumer<IntegratedChatProvider>(
-              builder: (context, provider, _) {
-                if (provider.isLoadingContacts && provider.contacts.isEmpty) {
-                  return const Center(child: CircularProgressIndicator());
-                }
+      body: Consumer<IntegratedChatProvider>(
+        builder: (context, provider, _) {
+          if (provider.isLoadingContacts && provider.contacts.isEmpty) {
+            return const Center(child: CircularProgressIndicator());
+          }
 
-                final filtered = _filter(provider.contacts);
-                if (filtered.isEmpty) {
-                  // Permission denied and "granted but this device has 0
-                  // contacts" are different states — conflating them into
-                  // one message would tell someone who already tapped
-                  // "Allow" to go allow access again.
-                  final permissionDenied = provider.contactsPermissionDenied;
-                  final message = provider.contacts.isNotEmpty
-                      ? 'No matches'
-                      : permissionDenied
-                      ? 'Contacts permission is needed to find people you know on Job Circle'
-                      : 'No contacts found on this device';
+          if (provider.contacts.isEmpty) {
+            // Permission denied and "granted but this device has 0
+            // contacts" are different states — conflating them into one
+            // message would tell someone who already tapped "Allow" to go
+            // allow access again.
+            final permissionDenied = provider.contactsPermissionDenied;
+            final message = permissionDenied
+                ? 'Contacts permission is needed to find people you know on Job Circle'
+                : 'No contacts found on this device';
 
-                  return Center(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 24),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          customText(
-                            title: message,
-                            color: colors.subTitleColor,
-                            textAlign: TextAlign.center,
-                          ),
-                          if (permissionDenied &&
-                              provider.contacts.isEmpty) ...[
-                            const SizedBox(height: 12),
-                            ElevatedButton(
-                              onPressed: () {
-                                final status =
-                                    provider.contactsPermissionStatus;
-                                if (status ==
-                                        PermissionStatus.permanentlyDenied ||
-                                    status == PermissionStatus.restricted) {
-                                  provider.openContactsSettings();
-                                } else {
-                                  provider.refreshContacts();
-                                }
-                              },
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: colors.selectedNavTabColor,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                elevation: 0,
-                              ),
-                              child: customText(
-                                title:
-                                    provider.contactsPermissionStatus ==
-                                            PermissionStatus
-                                                .permanentlyDenied ||
-                                        provider.contactsPermissionStatus ==
-                                            PermissionStatus.restricted
-                                    ? 'Open Settings'
-                                    : 'Allow Access',
-                                color: colors.buttonTextColor,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    customText(
+                      title: message,
+                      color: colors.subTitleColor,
+                      textAlign: TextAlign.center,
                     ),
-                  );
-                }
-
-                final registered = filtered
-                    .where(
-                      (c) =>
-                          c.relationship != ContactRelationship.notRegistered,
-                    )
-                    .toList();
-                final notRegistered = filtered
-                    .where(
-                      (c) =>
-                          c.relationship == ContactRelationship.notRegistered,
-                    )
-                    .toList();
-
-                return RefreshIndicator(
-                  onRefresh: provider.refreshContacts,
-                  child: ListView(
-                    children: [
-                      if (registered.isNotEmpty) ...[
-                        _sectionHeader('On Job Circle', colors),
-                        ...registered.map((c) => _contactTile(c, colors)),
-                      ],
-                      if (notRegistered.isNotEmpty) ...[
-                        _sectionHeader('Invite to Job Circle', colors),
-                        ...notRegistered.map((c) => _contactTile(c, colors)),
-                      ],
-                      const SizedBox(height: 16),
+                    if (permissionDenied) ...[
+                      const SizedBox(height: 12),
+                      ElevatedButton(
+                        onPressed: () {
+                          final status = provider.contactsPermissionStatus;
+                          if (status == PermissionStatus.permanentlyDenied ||
+                              status == PermissionStatus.restricted) {
+                            provider.openContactsSettings();
+                          } else {
+                            provider.refreshContacts();
+                          }
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: colors.selectedNavTabColor,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          elevation: 0,
+                        ),
+                        child: customText(
+                          title:
+                              provider.contactsPermissionStatus ==
+                                      PermissionStatus.permanentlyDenied ||
+                                  provider.contactsPermissionStatus ==
+                                      PermissionStatus.restricted
+                              ? 'Open Settings'
+                              : 'Allow Access',
+                          color: colors.buttonTextColor,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
                     ],
+                  ],
+                ),
+              ),
+            );
+          }
+
+          _fallBackToPhoneIfTabInvalid(provider);
+
+          final hasCircle = provider.hasCircleContacts;
+          final activeTab = (_activeTab == _ContactsTab.circle && !hasCircle)
+              ? _ContactsTab.phone
+              : _activeTab;
+          final source = activeTab == _ContactsTab.circle
+              ? provider.circleContacts
+              : provider.phoneContacts;
+          final filtered = provider.searchContacts(source, _query);
+
+          return Column(
+            children: [
+              Container(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                decoration: BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(
+                      color: colors.bottomsheerCard1Color ?? Colors.grey.shade300,
+                      width: 1,
+                    ),
                   ),
-                );
-              },
-            ),
-          ),
-        ],
+                ),
+                child: Row(
+                  children: [
+                    if (hasCircle) _tabItem('My Circle', _ContactsTab.circle, colors),
+                    _tabItem('Phone Contact', _ContactsTab.phone, colors),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: filtered.isEmpty
+                    ? Center(
+                        child: customText(
+                          title: _query.trim().isEmpty
+                              ? (activeTab == _ContactsTab.circle
+                                  ? 'No chats yet'
+                                  : 'No contacts here')
+                              : 'No matches',
+                          color: colors.subTitleColor,
+                        ),
+                      )
+                    : RefreshIndicator(
+                        onRefresh: provider.refreshContacts,
+                        child: activeTab == _ContactsTab.circle
+                            ? ListView(
+                                children: filtered
+                                    .map((c) => _contactTile(c, colors))
+                                    .toList(),
+                              )
+                            : _buildPhoneContactList(filtered, colors),
+                      ),
+              ),
+            ],
+          );
+        },
       ),
+    );
+  }
+
+  Widget _buildPhoneContactList(List<SyncedContact> filtered, AppColors colors) {
+    final registered = filtered
+        .where((c) => c.relationship != ContactRelationship.notRegistered)
+        .toList();
+    final notRegistered = filtered
+        .where((c) => c.relationship == ContactRelationship.notRegistered)
+        .toList();
+
+    return ListView(
+      children: [
+        if (registered.isNotEmpty) ...[
+          _sectionHeader('On Job Circle', colors),
+          ...registered.map((c) => _contactTile(c, colors)),
+        ],
+        if (notRegistered.isNotEmpty) ...[
+          _sectionHeader('Invite to Job Circle', colors),
+          ...notRegistered.map((c) => _contactTile(c, colors)),
+        ],
+        const SizedBox(height: 16),
+      ],
     );
   }
 
@@ -465,13 +541,17 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen> {
             )
           else
             _actionFor(contact, colors),
-          PopupMenuButton<String>(
-            icon: Icon(Icons.more_vert, color: colors.subTitleColor, size: 20),
-            onSelected: (_) => _showContactSheet(editing: contact),
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'edit', child: Text('Edit')),
-            ],
-          ),
+          // Only a pending outgoing request has anything to act on here —
+          // every other state's action button already says everything
+          // there is to say (Chat / Accept / Request / Invite).
+          if (!busy && contact.relationship == ContactRelationship.requestSent)
+            PopupMenuButton<String>(
+              icon: Icon(Icons.more_vert, color: colors.subTitleColor, size: 20),
+              onSelected: (_) => _withdraw(contact),
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'withdraw', child: Text('Withdrawn')),
+              ],
+            ),
         ],
       ),
     );

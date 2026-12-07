@@ -8,10 +8,10 @@ class GlobalConstants {
   static const API_Host_one = !kIsWeb
       ? //TODO:: For App
         // ec2
-        "ec2-13-200-109-136.ap-south-1.compute.amazonaws.com:9090"
+        // "ec2-13-200-109-136.ap-south-1.compute.amazonaws.com:9090"
         // local
         // "192.168.1.103:8081"
-        // "192.168.1.101:9090"
+        "192.168.1.101:9090"
       //TODO:: For Website......
       : "api.jobcircle.co.in";
   static const ASSET_URL = "https://job-circle.s3.ap-south-1.amazonaws.com/";
@@ -260,4 +260,10 @@ class GlobalConstants {
       '$_integratedChatBaseUrl/requests/incoming';
   // Append "<requestId>/respond".
   static const integratedChatRequestUrl = '$_integratedChatBaseUrl/requests/';
+
+  // ---- Chat V2: edit/delete messages, favorite/pin conversations ----
+  // Append "<messageId>" — PATCH to edit, DELETE (+ "?forEveryone=") to delete.
+  static const integratedChatMessageUrl = '$_integratedChatBaseUrl/messages/';
+  // Append "<conversationId>/favorite" or "<conversationId>/pin" to
+  // integratedChatConversationUrl for those PATCH calls.
 }

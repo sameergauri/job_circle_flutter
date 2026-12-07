@@ -21,7 +21,11 @@ import 'package:stomp_dart_client/stomp_dart_client.dart';
 ///   - `/topic/conversations.{conversationId}` — live updates (typing,
 ///     delivery/read receipts) for one open conversation.
 ///   - `/app/chat.send`, `/app/chat.typing`, `/app/chat.status` — client to
-///     server publish destinations.
+///     server publish destinations (status covers both delivered and read).
+///   - `/app/chat.delivered`, `/app/chat.read` — sent additionally
+///     alongside `/app/chat.status`'s equivalent call, never instead of it.
+///   - `/topic/presence.{userId}` — live online/last-seen for one other
+///     user, subscribed while viewing a direct chat with them.
 class IntegratedChatSocketService {
   StompClient? _client;
   final Map<String, StompUnsubscribe> _subscriptions = {};
@@ -212,6 +216,30 @@ class IntegratedChatSocketService {
         'conversationId': conversationId,
         'messageId': messageId,
         'status': status,
+      }),
+    );
+  }
+
+  /// `/app/chat.delivered` — sent alongside (never instead of)
+  /// [sendStatusUpdate]'s DELIVERED call: this app's receipts have been
+  /// working over `/app/chat.status` all along, so that stays as-is; this
+  /// is purely additive in case the backend also/instead expects the
+  /// dedicated delivered destination.
+  void sendDelivered({required int conversationId, required List<int> messageIds}) {
+    _safeSend(
+      destination: '/app/chat.delivered',
+      body: jsonEncode({'conversationId': conversationId, 'messageIds': messageIds}),
+    );
+  }
+
+  /// `/app/chat.read` — same additive relationship to [sendStatusUpdate]'s
+  /// READ call as [sendDelivered] has to its DELIVERED call.
+  void sendRead({required int conversationId, required int lastReadMessageId}) {
+    _safeSend(
+      destination: '/app/chat.read',
+      body: jsonEncode({
+        'conversationId': conversationId,
+        'lastReadMessageId': lastReadMessageId,
       }),
     );
   }

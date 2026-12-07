@@ -8,6 +8,15 @@ class ChatParticipant {
   final int unreadCount;
   final int? lastReadMessageId;
 
+  /// Presence seed from `ConversationResponseDTO.participants[]` — lets the
+  /// chat detail AppBar show a last-known online/last-seen status the
+  /// instant a conversation opens, before the dedicated presence endpoint
+  /// (or the live `/topic/presence.{userId}` subscription) has a chance to
+  /// respond. Null means the conversation payload didn't include it; the
+  /// dedicated presence fetch is still the source of truth once it lands.
+  final bool? online;
+  final DateTime? lastSeenAt;
+
   ChatParticipant({
     required this.userId,
     required this.name,
@@ -15,6 +24,8 @@ class ChatParticipant {
     this.profileImageUrl,
     this.unreadCount = 0,
     this.lastReadMessageId,
+    this.online,
+    this.lastSeenAt,
   });
 
   factory ChatParticipant.fromJson(Map<String, dynamic> json) {
@@ -25,6 +36,8 @@ class ChatParticipant {
       profileImageUrl: cleanNullableUrl(json['profilePic']),
       unreadCount: json['unreadCount'] ?? 0,
       lastReadMessageId: json['lastReadMessageId'],
+      online: json['online'] is bool ? json['online'] as bool : null,
+      lastSeenAt: DateTime.tryParse(json['lastSeenAt']?.toString() ?? ''),
     );
   }
 
@@ -35,6 +48,8 @@ class ChatParticipant {
     'profileImageUrl': profileImageUrl,
     'unreadCount': unreadCount,
     'lastReadMessageId': lastReadMessageId,
+    'online': online,
+    'lastSeenAt': lastSeenAt?.toIso8601String(),
   };
 
   ChatParticipant copyWith({int? unreadCount, int? lastReadMessageId}) {
@@ -45,6 +60,8 @@ class ChatParticipant {
       profileImageUrl: profileImageUrl,
       unreadCount: unreadCount ?? this.unreadCount,
       lastReadMessageId: lastReadMessageId ?? this.lastReadMessageId,
+      online: online,
+      lastSeenAt: lastSeenAt,
     );
   }
 }

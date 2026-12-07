@@ -15,6 +15,37 @@ import 'package:job_circle/src/utils/shared_preference/shared_preference.dart';
 
 const _kRestTimeout = Duration(seconds: 30);
 
+/// Thrown by [IntegratedChatApiService.setPin] when the backend rejects a
+/// pin with `CHAT_PIN_LIMIT_EXCEEDED` (or the client-side pre-check in
+/// [IntegratedChatProvider.setPin] already caught it before the call).
+class ChatPinLimitExceededException implements Exception {
+  @override
+  String toString() => 'You can pin up to 3 chats only';
+}
+
+/// Thrown by [IntegratedChatApiService.withdrawChatRequest] on a 409
+/// (`CHAT_REQUEST_ALREADY_ANSWERED`) — the other side already
+/// accepted/declined the request before the withdraw reached the backend.
+class ChatRequestAlreadyAnsweredException implements Exception {
+  @override
+  String toString() => 'This request has already been responded to';
+}
+
+/// Result of `DELETE /api/v1/chat/conversations/{conversationId}` — a
+/// per-user "clear from inbox", not a destructive delete: the other
+/// participant's copy is untouched, and the backend brings this
+/// conversation back into `getConversations()` on its own once a new
+/// message arrives after [clearedAt].
+class ChatConversationClearResult {
+  final int conversationId;
+  final DateTime clearedAt;
+
+  const ChatConversationClearResult({
+    required this.conversationId,
+    required this.clearedAt,
+  });
+}
+
 /// Pure REST transport for the integrated chat feature — no ChangeNotifier,
 /// no BuildContext. Unlike the rest of this app's services, this backend
 /// requires an explicit `Authorization: Bearer <token>` header on every
@@ -254,6 +285,7 @@ class IntegratedChatApiService {
     required int conversationId,
     required File file,
     required MessageType messageType,
+    String? caption,
     void Function(int sent, int total)? onProgress,
   }) async {
     final total = await file.length();
@@ -273,6 +305,9 @@ class IntegratedChatApiService {
       );
       request.headers.addAll(_authHeaders());
       request.files.add(await http.MultipartFile.fromPath('file', file.path));
+      if (caption != null && caption.isNotEmpty) {
+        request.fields['caption'] = caption;
+      }
 
       // Large videos/APKs on mobile data need real headroom, not the short
       // timeout used for ordinary JSON calls.
@@ -440,6 +475,169 @@ class IntegratedChatApiService {
     }
     throw Exception(
       'Failed to respond to chat request. Status: ${response.statusCode}, Body: ${response.body}',
+    );
+  }
+
+  /// `DELETE /api/v1/chat/requests/{requestId}` — withdraws a chat request
+  /// THIS user sent while it's still pending. Same base URL as
+  /// [respondToChatRequest], just the bare requestId with no `/respond`
+  /// suffix and no body.
+  static Future<ChatRequestResult> withdrawChatRequest(int requestId) async {
+    final uri = Uri.parse('${GlobalConstants.integratedChatRequestUrl}$requestId');
+    final response = await _sendWithRefresh(
+      () => http
+          .delete(uri, headers: _authHeaders(extra: {'Accept': '*/*'}))
+          .timeout(_kRestTimeout),
+    );
+    if (response.statusCode == 200) {
+      final decoded = _unwrap(response);
+      final data = decoded['resultData'] ?? decoded['data'] ?? decoded;
+      return ChatRequestResult.fromJson(data as Map<String, dynamic>);
+    }
+    if (response.statusCode == 409) {
+      throw ChatRequestAlreadyAnsweredException();
+    }
+    throw Exception(
+      'Failed to withdraw chat request. Status: ${response.statusCode}, Body: ${response.body}',
+    );
+  }
+
+  /// `PATCH /api/v1/chat/messages/{messageId}` — exactly one of [content]
+  /// (TEXT messages) or [caption] (media messages) must be passed; never
+  /// both, matching the contract's per-type body shape.
+  static Future<ChatMessage> editMessage({
+    required int messageId,
+    String? content,
+    String? caption,
+  }) async {
+    final uri = Uri.parse('${GlobalConstants.integratedChatMessageUrl}$messageId');
+    final response = await _sendWithRefresh(
+      () => http
+          .patch(
+            uri,
+            headers: _authHeaders(
+              extra: {'Content-Type': 'application/json', 'Accept': '*/*'},
+            ),
+            body: jsonEncode({
+              if (content != null) 'content': content,
+              if (caption != null) 'caption': caption,
+            }),
+          )
+          .timeout(_kRestTimeout),
+    );
+    if (response.statusCode == 200) {
+      final decoded = _unwrap(response);
+      final data = decoded['resultData'] ?? decoded['data'] ?? decoded;
+      return ChatMessage.fromJson(data as Map<String, dynamic>);
+    }
+    throw Exception(
+      'Failed to edit message. Status: ${response.statusCode}, Body: ${response.body}',
+    );
+  }
+
+  /// `DELETE /api/v1/chat/messages/{messageId}?forEveryone=true|false`.
+  static Future<void> deleteMessage({
+    required int messageId,
+    required bool forEveryone,
+  }) async {
+    final uri = Uri.parse('${GlobalConstants.integratedChatMessageUrl}$messageId')
+        .replace(queryParameters: {'forEveryone': forEveryone.toString()});
+    final response = await _sendWithRefresh(
+      () => http
+          .delete(uri, headers: _authHeaders(extra: {'Accept': '*/*'}))
+          .timeout(_kRestTimeout),
+    );
+    if (response.statusCode == 200 || response.statusCode == 204) return;
+    throw Exception(
+      'Failed to delete message. Status: ${response.statusCode}, Body: ${response.body}',
+    );
+  }
+
+  /// `DELETE /api/v1/chat/conversations/{conversationId}` — clears the
+  /// conversation from this user's inbox only.
+  static Future<ChatConversationClearResult> deleteConversation(
+    int conversationId,
+  ) async {
+    final uri = Uri.parse(
+      '${GlobalConstants.integratedChatConversationUrl}$conversationId',
+    );
+    final response = await _sendWithRefresh(
+      () => http
+          .delete(uri, headers: _authHeaders(extra: {'Accept': '*/*'}))
+          .timeout(_kRestTimeout),
+    );
+    if (response.statusCode == 200) {
+      final decoded = _unwrap(response);
+      final data =
+          (decoded['resultData'] ?? decoded['data'] ?? decoded)
+              as Map<String, dynamic>;
+      return ChatConversationClearResult(
+        conversationId: data['conversationId'] is int
+            ? data['conversationId'] as int
+            : conversationId,
+        clearedAt:
+            DateTime.tryParse(data['clearedAt']?.toString() ?? '') ??
+            DateTime.now(),
+      );
+    }
+    throw Exception(
+      'Failed to delete conversation. Status: ${response.statusCode}, Body: ${response.body}',
+    );
+  }
+
+  /// `PATCH /api/v1/chat/conversations/{conversationId}/favorite`.
+  static Future<void> setFavorite({
+    required int conversationId,
+    required bool favorite,
+  }) async {
+    final uri = Uri.parse(
+      '${GlobalConstants.integratedChatConversationUrl}$conversationId/favorite',
+    );
+    final response = await _sendWithRefresh(
+      () => http
+          .patch(
+            uri,
+            headers: _authHeaders(
+              extra: {'Content-Type': 'application/json', 'Accept': '*/*'},
+            ),
+            body: jsonEncode({'favorite': favorite}),
+          )
+          .timeout(_kRestTimeout),
+    );
+    if (response.statusCode == 200) return;
+    throw Exception(
+      'Failed to update favorite. Status: ${response.statusCode}, Body: ${response.body}',
+    );
+  }
+
+  /// `PATCH /api/v1/chat/conversations/{conversationId}/pin`. Throws
+  /// [ChatPinLimitExceededException] if the backend reports
+  /// `CHAT_PIN_LIMIT_EXCEEDED` (the provider also pre-checks the 3-pin
+  /// limit client-side before ever making this call).
+  static Future<void> setPin({
+    required int conversationId,
+    required bool pin,
+  }) async {
+    final uri = Uri.parse(
+      '${GlobalConstants.integratedChatConversationUrl}$conversationId/pin',
+    );
+    final response = await _sendWithRefresh(
+      () => http
+          .patch(
+            uri,
+            headers: _authHeaders(
+              extra: {'Content-Type': 'application/json', 'Accept': '*/*'},
+            ),
+            body: jsonEncode({'pin': pin}),
+          )
+          .timeout(_kRestTimeout),
+    );
+    if (response.statusCode == 200) return;
+    if (response.body.contains('CHAT_PIN_LIMIT_EXCEEDED')) {
+      throw ChatPinLimitExceededException();
+    }
+    throw Exception(
+      'Failed to update pin. Status: ${response.statusCode}, Body: ${response.body}',
     );
   }
 }

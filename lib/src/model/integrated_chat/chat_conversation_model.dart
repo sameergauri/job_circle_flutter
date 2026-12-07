@@ -11,6 +11,9 @@ class ChatConversation {
   final DateTime? lastMessageAt;
   final int unreadCount;
   final List<ChatParticipant> participants;
+  final bool favorite;
+  final bool pinned;
+  final DateTime? pinnedAt;
 
   ChatConversation({
     required this.id,
@@ -22,6 +25,9 @@ class ChatConversation {
     this.lastMessageAt,
     this.unreadCount = 0,
     this.participants = const [],
+    this.favorite = false,
+    this.pinned = false,
+    this.pinnedAt,
   });
 
   factory ChatConversation.fromJson(Map<String, dynamic> json) {
@@ -41,6 +47,11 @@ class ChatConversation {
       participants: (json['participants'] as List? ?? [])
           .map((p) => ChatParticipant.fromJson(p as Map<String, dynamic>))
           .toList(),
+      favorite: json['favorite'] == true,
+      pinned: json['pinned'] == true,
+      pinnedAt: json['pinnedAt'] != null
+          ? DateTime.tryParse(json['pinnedAt'].toString())
+          : null,
     );
   }
 
@@ -73,6 +84,10 @@ class ChatConversation {
     DateTime? lastMessageAt,
     int? unreadCount,
     List<ChatParticipant>? participants,
+    bool? favorite,
+    bool? pinned,
+    DateTime? pinnedAt,
+    bool clearPinnedAt = false,
   }) {
     return ChatConversation(
       id: id,
@@ -84,6 +99,9 @@ class ChatConversation {
       lastMessageAt: lastMessageAt ?? this.lastMessageAt,
       unreadCount: unreadCount ?? this.unreadCount,
       participants: participants ?? this.participants,
+      favorite: favorite ?? this.favorite,
+      pinned: pinned ?? this.pinned,
+      pinnedAt: clearPinnedAt ? null : (pinnedAt ?? this.pinnedAt),
     );
   }
 }

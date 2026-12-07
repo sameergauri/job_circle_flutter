@@ -67,7 +67,23 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
   final Map<int, bool> _hasMoreMessages = {};
   final Map<int, int> _messagePageLoaded = {};
   final Map<int, bool> _isTyping = {};
+  final Map<int, Timer> _typingExpiryTimers = {};
   int? _openConversationId;
+
+  /// The open conversation's other participant — remembered (not just
+  /// passed through transiently) so a socket reconnect can re-subscribe
+  /// `/topic/presence.{id}` for whoever is still on screen.
+  int? _openPartnerId;
+
+  /// One-shot signal for "this conversation was just deleted/cleared" —
+  /// set right before a [notifyListeners] call so any open
+  /// [IntegratedChatDetailScreen] listening for it can pop itself, then
+  /// cleared again immediately after that same call returns. Never stays
+  /// set past the notify cycle that announced it, so a conversation id
+  /// getting reused later (e.g. a fresh chat started again with the same
+  /// person) can never see a stale match and self-pop on open.
+  int? _lastDeletedConversationId;
+  int? get lastDeletedConversationId => _lastDeletedConversationId;
 
   /// One timeout timer per in-flight send, keyed by clientMessageId.
   /// Cancelled as soon as the server echoes the message back (confirmed) or
@@ -83,6 +99,36 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
   // ---- Contact sync (New Chat screen) ----
   List<SyncedContact> _contacts = [];
   List<SyncedContact> get contacts => _contacts;
+
+  /// "My Circle" = contacts the user already has an active chat with (the
+  /// ones showing a direct Chat button); everyone else — Request/
+  /// Requested/Accept/Invite — is "Phone Contact".
+  bool _isCircleContact(SyncedContact c) =>
+      c.relationship == ContactRelationship.connected && c.conversationId != null;
+
+  bool get hasCircleContacts => _contacts.any(_isCircleContact);
+  List<SyncedContact> get circleContacts =>
+      _contacts.where(_isCircleContact).toList();
+  List<SyncedContact> get phoneContacts =>
+      _contacts.where((c) => !_isCircleContact(c)).toList();
+
+  /// Chat requests THIS user sent that are still pending — the "Sent" tab
+  /// on [ChatRequestsScreen], mirroring the "Requested" rows on the New
+  /// Chat screen (same underlying data, no separate backend list exists
+  /// for "requests I sent").
+  List<SyncedContact> get sentRequestContacts => _contacts
+      .where((c) => c.relationship == ContactRelationship.requestSent)
+      .toList();
+
+  /// Live client-side search within whichever contact list the caller is
+  /// currently showing (My Circle or Phone Contact) — no API call.
+  List<SyncedContact> searchContacts(List<SyncedContact> source, String query) {
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) return source;
+    return source
+        .where((c) => c.label.toLowerCase().contains(q) || c.phone.contains(q))
+        .toList();
+  }
 
   /// True only while there's nothing cached yet to show (first-ever open,
   /// or permission was never granted) — a background refresh of an
@@ -147,6 +193,7 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
       onConnected: () {
         _authExpired = false;
         _socketConnected = true;
+        _resubscribeOpenTopics();
         notifyListeners();
       },
       onError: (_) {
@@ -233,12 +280,9 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
       final result = await IntegratedChatApiService.getConversations(
         currentUserId: _currentUserId!,
       );
-      result.sort((a, b) {
-        final aDate = a.lastMessageAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-        final bDate = b.lastMessageAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-        return bDate.compareTo(aDate);
-      });
       _conversations = result;
+      _resortConversations();
+      _subscribeAllConversationTopics();
     } catch (e) {
       final message = e.toString().replaceAll('Exception: ', '');
       _conversationsError = message;
@@ -278,6 +322,7 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
 
   Future<void> openConversation(int conversationId, {int? partnerId}) async {
     _openConversationId = conversationId;
+    _openPartnerId = partnerId;
     if (_socket.isConnected) {
       _socket.subscribeToConversation(
         conversationId: conversationId,
@@ -285,6 +330,7 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
       );
     }
     if (partnerId != null) {
+      _seedPresenceFromParticipant(conversationId, partnerId);
       _loadPresence(partnerId);
       if (_socket.isConnected) _subscribePresence(partnerId);
     }
@@ -295,9 +341,84 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
   }
 
   void closeConversation(int conversationId, {int? partnerId}) {
-    if (_openConversationId == conversationId) _openConversationId = null;
-    _socket.unsubscribeFromConversation(conversationId);
+    if (_openConversationId == conversationId) {
+      _openConversationId = null;
+      _openPartnerId = null;
+    }
+    // Deliberately NOT unsubscribing from the conversation's topic here —
+    // the inbox list (shown right after this) still needs it to keep
+    // receiving that conversation's TYPING events for its "typing..."
+    // preview. See [_subscribeAllConversationTopics]; the subscription is
+    // only ever torn down when the conversation itself is removed from
+    // the inbox (see [_removeConversationLocally]).
     if (partnerId != null) _socket.unsubscribeFromPresence(partnerId);
+  }
+
+  /// `ConversationResponseDTO.participants[].online` / `lastSeenAt` — an
+  /// instant "last known" presence the moment a conversation opens,
+  /// before the dedicated `GET .../presence` call (or a live
+  /// `/topic/presence` push) has a chance to respond. Never overwrites
+  /// presence that's already been loaded — that's always fresher.
+  void _seedPresenceFromParticipant(int conversationId, int partnerId) {
+    if (_presenceByUserId.containsKey(partnerId)) return;
+    ChatConversation? conversation;
+    for (final c in _conversations) {
+      if (c.id == conversationId) {
+        conversation = c;
+        break;
+      }
+    }
+    final participant = conversation?.otherParticipant(_currentUserId ?? 0);
+    if (participant == null) return;
+    if (participant.online == null && participant.lastSeenAt == null) return;
+    _presenceByUserId[partnerId] = ChatPresence(
+      online: participant.online ?? false,
+      lastSeenAt: participant.lastSeenAt,
+    );
+  }
+
+  /// WhatsApp-style: the inbox list shows a live "typing..." preview for
+  /// *any* conversation, not just the one currently open in the detail
+  /// screen. The backend only ever broadcasts TYPING on that
+  /// conversation's own topic (`/topic/conversations.{id}`), so the only
+  /// way to receive it while sitting on the list is to stay subscribed to
+  /// every conversation's topic for as long as it's in the inbox — not
+  /// just the one that's open. Cheap/safe to call repeatedly:
+  /// [IntegratedChatSocketService.subscribeToConversation] replaces any
+  /// existing subscription for the same conversation rather than doubling
+  /// it up.
+  void _subscribeAllConversationTopics() {
+    if (!_socket.isConnected) return;
+    for (final conversation in _conversations) {
+      _socket.subscribeToConversation(
+        conversationId: conversation.id,
+        onMessage: _handleSocketEvent,
+      );
+    }
+  }
+
+  /// The STOMP client is rebuilt from scratch on every (re)connect (see
+  /// [IntegratedChatSocketService]), so any conversation/presence topic
+  /// subscribed before a drop is gone — this restores whatever's still
+  /// open and resyncs it, so a brief disconnect never leaves the open
+  /// chat silently stale. A no-op on the very first connect (nothing's
+  /// open yet).
+  void _resubscribeOpenTopics() {
+    _subscribeAllConversationTopics();
+    final conversationId = _openConversationId;
+    if (conversationId != null) {
+      _socket.subscribeToConversation(
+        conversationId: conversationId,
+        onMessage: _handleSocketEvent,
+      );
+      unawaited(loadInitialMessages(conversationId));
+      unawaited(markRead(conversationId));
+    }
+    final partnerId = _openPartnerId;
+    if (partnerId != null) {
+      _subscribePresence(partnerId);
+      unawaited(_loadPresence(partnerId));
+    }
   }
 
   Future<void> _loadPresence(int userId) async {
@@ -407,10 +528,16 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
           ? messages.last.id
           : null;
       if (lastMessageId != null) {
+        // Same additive relationship as the DELIVERED call: the proven
+        // `/app/chat.status` send stays, `/app/chat.read` is on top of it.
         _socket.sendStatusUpdate(
           conversationId: conversationId,
           messageId: lastMessageId,
           status: MessageStatus.read.apiValue,
+        );
+        _socket.sendRead(
+          conversationId: conversationId,
+          lastReadMessageId: lastMessageId,
         );
       }
       final index = _conversations.indexWhere((c) => c.id == conversationId);
@@ -423,12 +550,25 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
     }
   }
 
+  /// "Read all" overflow-menu action — marks every currently-unread
+  /// conversation read in one go, reusing the same per-conversation call
+  /// (and its socket status-update/preview-reset side effects) as opening
+  /// a chat would.
+  Future<void> markAllRead() async {
+    final unreadIds = _conversations
+        .where((c) => c.unreadCount > 0)
+        .map((c) => c.id)
+        .toList();
+    await Future.wait(unreadIds.map(markRead));
+  }
+
   // ---- Sending ----
 
   Future<void> sendTextMessage({
     required int conversationId,
     required String text,
     required int receiverId,
+    ChatMessage? replyTo,
   }) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty || _currentUserId == null) return;
@@ -441,6 +581,8 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
       content: trimmed,
       status: MessageStatus.sending,
       createdAt: DateTime.now(),
+      replyToMessageId: replyTo?.id,
+      replyTo: _previewFor(replyTo),
     );
     _appendOptimistic(message);
 
@@ -450,6 +592,36 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
     _dispatchSend(message);
   }
 
+  /// Builds the local quote preview shown on an optimistic reply straight
+  /// away — the real one comes back from the server/socket echo, but the
+  /// bubble shouldn't sit without its quote block for however long that
+  /// takes to arrive.
+  ChatReplyPreview? _previewFor(ChatMessage? original) {
+    if (original == null || original.id == null) return null;
+    String senderName;
+    if (original.senderId == _currentUserId) {
+      senderName = 'You';
+    } else {
+      final conversation = _conversations.firstWhere(
+        (c) => c.id == original.conversationId,
+        orElse: () =>
+            ChatConversation(id: -1, conversationType: ConversationType.direct),
+      );
+      senderName =
+          conversation.otherParticipant(_currentUserId ?? 0)?.name ?? '';
+    }
+    return ChatReplyPreview(
+      messageId: original.id!,
+      senderId: original.senderId,
+      senderName: senderName,
+      messageType: original.messageType,
+      previewText: original.messageType == MessageType.text
+          ? original.content
+          : (original.caption ?? original.fileName ?? original.messageType.apiValue),
+      deleted: original.isDeleted,
+    );
+  }
+
   Future<void> sendAttachment({
     required int conversationId,
     required int receiverId,
@@ -457,6 +629,8 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
     required String fileName,
     required MessageType messageType,
     int? durationSeconds,
+    String? caption,
+    ChatMessage? replyTo,
   }) async {
     if (_currentUserId == null) return;
 
@@ -479,6 +653,9 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
       mediaUrl: file.path, // local path shown immediately while uploading
       fileSizeBytes: fileSizeBytes,
       durationSeconds: durationSeconds,
+      caption: caption,
+      replyToMessageId: replyTo?.id,
+      replyTo: _previewFor(replyTo),
       status: MessageStatus.sending,
       createdAt: DateTime.now(),
     );
@@ -500,6 +677,7 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
         conversationId: message.conversationId,
         file: file,
         messageType: message.messageType,
+        caption: message.caption,
       );
       if (uploaded.mediaUrl.isEmpty) {
         throw Exception('Upload API returned an empty mediaUrl');
@@ -622,11 +800,7 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
 
     switch (type) {
       case 'TYPING':
-        final conversationId = data['conversationId'];
-        if (conversationId is int) {
-          _isTyping[conversationId] = data['isTyping'] == true;
-          notifyListeners();
-        }
+        _handleTypingEvent(data);
         break;
       case 'STATUS':
         _applyStatusUpdate(data);
@@ -637,10 +811,83 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
       case 'CHAT_REQUEST_ACCEPTED':
         _handleChatRequestAcceptedEvent(data);
         break;
+      case 'CHAT_REQUEST_WITHDRAWN':
+        _handleChatRequestWithdrawnEvent(data);
+        break;
+      case 'MESSAGE_EDITED':
+        _applyIncomingMessage(ChatMessage.fromJson(data));
+        break;
+      case 'MESSAGE_DELETED':
+        _handleMessageDeletedEvent(data);
+        break;
+      case 'CONVERSATION_DELETED':
+        _handleConversationDeletedEvent(data);
+        break;
+      case 'CONVERSATION':
+        // A cleared conversation reappearing after a new message may be
+        // announced with the full conversation object first, ahead of the
+        // MESSAGE event for the message that revived it — upsert it so
+        // that MESSAGE event (processed right after, same personal queue)
+        // finds it already in the inbox instead of re-fetching.
+        _handleConversationUpsertEvent(data);
+        break;
       case 'MESSAGE':
       default:
         _applyIncomingMessage(ChatMessage.fromJson(data));
     }
+  }
+
+  /// `TYPING` socket event. Ignores the sender's own echo (some backends
+  /// broadcast a typing event to the whole conversation topic, sender
+  /// included), and auto-hides after ~5s if the matching "stopped typing"
+  /// event never arrives — a dropped frame or the other side backgrounding
+  /// mid-keystroke would otherwise leave "typing..." stuck forever.
+  void _handleTypingEvent(Map<String, dynamic> data) {
+    final conversationId = data['conversationId'];
+    if (conversationId is! int) return;
+
+    final eventUserId = data['userId'];
+    if (eventUserId != null && eventUserId == _currentUserId) return;
+
+    // Read both spellings defensively — this client always sends
+    // "isTyping" (proven working), but tolerates a server that echoes
+    // back "typing" instead without caring which one actually shows up.
+    final isTyping = data['isTyping'] == true || data['typing'] == true;
+
+    _typingExpiryTimers.remove(conversationId)?.cancel();
+    _isTyping[conversationId] = isTyping;
+    notifyListeners();
+
+    if (isTyping) {
+      _typingExpiryTimers[conversationId] = Timer(
+        const Duration(seconds: 5),
+        () {
+          _typingExpiryTimers.remove(conversationId);
+          _isTyping[conversationId] = false;
+          notifyListeners();
+        },
+      );
+    }
+  }
+
+  /// `MESSAGE_DELETED` socket event. `deletedForEveryone: true` keeps the
+  /// bubble on both sides showing "This message was deleted" (handled by
+  /// [_applyIncomingMessage] via the normal replace-by-id path, since the
+  /// payload is a full `MessageResponseDTO` with `deleted`/`deletedForEveryone`
+  /// already set). `deletedForEveryone: false` is a "for me" delete —
+  /// removes the message from the local list entirely instead.
+  void _handleMessageDeletedEvent(Map<String, dynamic> data) {
+    final forEveryone = data['deletedForEveryone'] == true;
+    if (forEveryone) {
+      _applyIncomingMessage(ChatMessage.fromJson(data));
+      return;
+    }
+    final messageId = data['id'] ?? data['messageId'];
+    if (messageId is! int) return;
+    for (final list in _messagesByConversation.values) {
+      list.removeWhere((m) => m.id == messageId);
+    }
+    notifyListeners();
   }
 
   /// `/user/queue/messages` event `CHAT_REQUEST` — someone just sent the
@@ -705,18 +952,57 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
 
   void _applyStatusUpdate(Map<String, dynamic> raw) {
     final conversationId = raw['conversationId'];
-    final status = MessageStatus.fromApi(raw['status']?.toString());
     if (conversationId is! int) return;
+    final status = MessageStatus.fromApi(raw['status']?.toString());
+    final eventUserId = raw['userId'];
+
+    // "I (the current user) marked this conversation read from another
+    // device" — just clears the unread badge; nothing here is a tick on
+    // one of THIS user's own sent messages to upgrade.
+    if (eventUserId != null &&
+        eventUserId == _currentUserId &&
+        status == MessageStatus.read) {
+      final index = _conversations.indexWhere((c) => c.id == conversationId);
+      if (index != -1 && _conversations[index].unreadCount != 0) {
+        _conversations[index] = _conversations[index].copyWith(
+          unreadCount: 0,
+        );
+        notifyListeners();
+      }
+      return;
+    }
 
     final list = _messagesByConversation[conversationId];
     if (list == null) return;
+
+    // Precise targeting when the backend provides it; a monotonic
+    // "upgrade every one of my own messages in this conversation" is the
+    // fallback when it doesn't, preserving the behavior this has always
+    // run on.
+    final messageIds = (raw['messageIds'] as List?)
+        ?.whereType<int>()
+        .toSet();
+    final ceiling = status == MessageStatus.read
+        ? (raw['lastReadMessageId'] is int
+            ? raw['lastReadMessageId'] as int
+            : null)
+        : (raw['upToMessageId'] is int ? raw['upToMessageId'] as int : null);
+
     var changed = false;
     for (var i = 0; i < list.length; i++) {
-      if (list[i].senderId == _currentUserId &&
-          list[i].status.index < status.index) {
-        list[i] = list[i].copyWith(status: status);
-        changed = true;
-      }
+      final message = list[i];
+      if (message.senderId != _currentUserId) continue;
+      if (message.status.index >= status.index) continue;
+
+      final isTargeted = messageIds != null
+          ? (message.id != null && messageIds.contains(message.id))
+          : ceiling != null
+          ? (message.id != null && message.id! <= ceiling)
+          : true;
+      if (!isTargeted) continue;
+
+      list[i] = message.copyWith(status: status);
+      changed = true;
     }
     if (changed) notifyListeners();
   }
@@ -732,6 +1018,7 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
     final byClientId = list.indexWhere(
       (m) => m.clientMessageId == incoming.clientMessageId,
     );
+    final isNewMessage = byServerId == -1 && byClientId == -1;
 
     if (byServerId != -1) {
       list[byServerId] = incoming;
@@ -741,14 +1028,22 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
       list.add(incoming);
     }
 
+    _updateReplyPreviewsFor(incoming);
+
     final isFromOtherUser = incoming.senderId != _currentUserId;
     if (isFromOtherUser && incoming.id != null) {
       // The app is active and the message just landed in memory — that's
-      // the definition of "delivered".
+      // the definition of "delivered". Sent on both the proven
+      // `/app/chat.status` destination and the dedicated
+      // `/app/chat.delivered` one — additive, not a replacement.
       _socket.sendStatusUpdate(
         conversationId: conversationId,
         messageId: incoming.id!,
         status: MessageStatus.delivered.apiValue,
+      );
+      _socket.sendDelivered(
+        conversationId: conversationId,
+        messageIds: [incoming.id!],
       );
       if (_openConversationId == conversationId) {
         // The conversation is actually on screen right now — immediately
@@ -757,8 +1052,40 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
       }
     }
 
-    _bumpConversationPreview(incoming);
+    // An edit/delete on a message that ISN'T the conversation's latest
+    // one must never be treated as new activity — that would overwrite
+    // the inbox preview with stale content and bump the conversation to
+    // the top for no real reason. Only a genuinely new message always
+    // counts; an update only counts if it happens to BE the latest one.
+    if (isNewMessage) {
+      _bumpConversationPreview(incoming);
+    } else {
+      _refreshPreviewIfLatest(incoming);
+    }
     notifyListeners();
+  }
+
+  /// Keeps every other already-loaded message's quoted `replyTo` preview
+  /// in sync when the message it quotes gets edited or deleted.
+  void _updateReplyPreviewsFor(ChatMessage source) {
+    if (source.id == null) return;
+    final previewText = _previewTextFor(source);
+    for (final list in _messagesByConversation.values) {
+      for (var i = 0; i < list.length; i++) {
+        final reply = list[i].replyTo;
+        if (reply == null || reply.messageId != source.id) continue;
+        list[i] = list[i].copyWith(
+          replyTo: ChatReplyPreview(
+            messageId: reply.messageId,
+            senderId: reply.senderId,
+            senderName: reply.senderName,
+            messageType: reply.messageType,
+            previewText: previewText,
+            deleted: source.isDeleted,
+          ),
+        );
+      }
+    }
   }
 
   void _appendOptimistic(ChatMessage message) {
@@ -798,27 +1125,53 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
     final index = _conversations.indexWhere(
       (c) => c.id == message.conversationId,
     );
-    if (index == -1) return;
+    if (index == -1) {
+      // Not currently in the inbox — most likely this user cleared it
+      // (deleteConversation) and a fresh message just revived it. The
+      // backend is the source of truth for what belongs in the inbox now
+      // (it only returns a cleared conversation again once there's new
+      // activity past clearedAt), so re-fetch instead of hand-building a
+      // ChatConversation from a bare message that's missing participant
+      // details, title, etc.
+      unawaited(loadConversations());
+      return;
+    }
 
     final isIncoming = message.senderId != _currentUserId;
     final isOpen = _openConversationId == message.conversationId;
     final conversation = _conversations[index];
 
     _conversations[index] = conversation.copyWith(
-      lastMessagePreview: message.messageType == MessageType.text
-          ? message.content
-          : message.fileName ?? message.messageType.apiValue,
+      lastMessagePreview: _previewTextFor(message),
       lastMessageType: message.messageType,
       lastMessageAt: message.createdAt,
       unreadCount: (isIncoming && !isOpen)
           ? conversation.unreadCount + 1
           : conversation.unreadCount,
     );
+    _resortConversations();
+  }
 
-    if (index != 0) {
-      final moved = _conversations.removeAt(index);
-      _conversations.insert(0, moved);
-    }
+  /// An edit/delete that landed on what's still the conversation's latest
+  /// message — refresh just the preview text, no reordering (no new
+  /// activity actually happened).
+  void _refreshPreviewIfLatest(ChatMessage message) {
+    final index = _conversations.indexWhere(
+      (c) => c.id == message.conversationId,
+    );
+    if (index == -1) return;
+    final conversation = _conversations[index];
+    if (conversation.lastMessageAt != message.createdAt) return;
+    _conversations[index] = conversation.copyWith(
+      lastMessagePreview: _previewTextFor(message),
+      lastMessageType: message.messageType,
+    );
+  }
+
+  String? _previewTextFor(ChatMessage message) {
+    if (message.isDeleted) return 'This message was deleted';
+    if (message.messageType == MessageType.text) return message.content;
+    return message.caption ?? message.fileName ?? message.messageType.apiValue;
   }
 
   void _upsertConversation(ChatConversation conversation) {
@@ -828,6 +1181,31 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
     } else {
       _conversations[index] = conversation;
     }
+    _resortConversations();
+    if (_socket.isConnected) {
+      _socket.subscribeToConversation(
+        conversationId: conversation.id,
+        onMessage: _handleSocketEvent,
+      );
+    }
+  }
+
+  /// Pinned chats first (most-recently-pinned first), then everyone else
+  /// by most recent activity — the single ordering rule every mutation
+  /// that touches `_conversations` funnels through.
+  void _resortConversations() {
+    _conversations.sort((a, b) {
+      if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
+      if (a.pinned && b.pinned) {
+        final aPin = a.pinnedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+        final bPin = b.pinnedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+        final pinCompare = bPin.compareTo(aPin);
+        if (pinCompare != 0) return pinCompare;
+      }
+      final aDate = a.lastMessageAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+      final bDate = b.lastMessageAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+      return bDate.compareTo(aDate);
+    });
   }
 
   // ---- Contact sync (New Chat screen) ----
@@ -976,6 +1354,85 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
     return result;
   }
 
+  /// Withdraws a chat request THIS user sent (REQUEST_SENT → CAN_REQUEST),
+  /// from the contact's own 3-dot "Withdrawn" menu. There's no separate
+  /// withdraw-specific endpoint — a CANCEL on `/requests/{id}/respond` is
+  /// symmetric regardless of which side of the pending request acts on
+  /// it, so this reuses the exact same call [respondToRequest] uses for
+  /// the receiver's decline.
+  Future<void> withdrawChatRequest(SyncedContact contact) async {
+    final requestId = contact.requestId;
+    if (requestId == null) return;
+    try {
+      await IntegratedChatApiService.withdrawChatRequest(requestId);
+    } on ChatRequestAlreadyAnsweredException {
+      // The other side already accepted/declined it before this reached
+      // the backend — resync this one number instead of trusting our
+      // optimistic CAN_REQUEST guess, then let the caller know why
+      // nothing changed to what they expected.
+      await _resyncContactByPhone(contact.normalizedPhone);
+      rethrow;
+    }
+    _applyWithdrawnToContact(requestId);
+  }
+
+  void _applyWithdrawnToContact(int requestId) {
+    final index = _contacts.indexWhere((c) => c.requestId == requestId);
+    if (index != -1) {
+      _contacts[index] = _contacts[index].copyWith(
+        relationship: ContactRelationship.canRequest,
+        clearRequestId: true,
+      );
+      _persistContactCache();
+    }
+    notifyListeners();
+  }
+
+  /// `CHAT_REQUEST_WITHDRAWN` socket event — fires for both the sender
+  /// (their own contact row flips back to CAN_REQUEST) and the receiver
+  /// (the now-withdrawn request disappears from their incoming list and
+  /// Bell badge). Whichever side this client is on, only the matching
+  /// branch below finds anything to update; the other is a harmless no-op.
+  void _handleChatRequestWithdrawnEvent(Map<String, dynamic> data) {
+    final requestId = data['requestId'];
+    if (requestId is! int) return;
+
+    final hadContact = _contacts.any((c) => c.requestId == requestId);
+    if (hadContact) _applyWithdrawnToContact(requestId);
+
+    final hadIncoming = _incomingRequests.any((r) => r.requestId == requestId);
+    if (hadIncoming) {
+      _incomingRequests.removeWhere((r) => r.requestId == requestId);
+      if (_pendingRequestCount > 0) _pendingRequestCount--;
+      notifyListeners();
+    }
+  }
+
+  /// Re-pulls just one phone number's backend match state — used when an
+  /// optimistic local update (e.g. after a withdraw the backend actually
+  /// rejected as already-answered) might not reflect reality.
+  Future<void> _resyncContactByPhone(String normalizedPhone) async {
+    try {
+      final matches = await IntegratedChatApiService.syncContacts([
+        normalizedPhone,
+      ]);
+      if (matches.isEmpty) return;
+      final index = _contacts.indexWhere(
+        (c) => c.normalizedPhone == normalizedPhone,
+      );
+      if (index == -1) return;
+      _contacts[index] = SyncedContact.fromMatchJson(
+        matches.first,
+        deviceContactId: _contacts[index].deviceContactId,
+        displayName: _contacts[index].displayName,
+      );
+      _persistContactCache();
+      notifyListeners();
+    } catch (_) {
+      // Best-effort — the next full refresh will catch it up regardless.
+    }
+  }
+
   /// Adds a brand-new device contact, then syncs just that number with the
   /// backend so its registration status shows up without a full resync.
   Future<bool> addContact({required String name, required String phone}) async {
@@ -1091,6 +1548,260 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
     }
   }
 
+  // ---- Chat V2: edit/delete, favorite/pin, inbox search & tabs, presence ----
+
+  static const int maxPinnedConversations = 3;
+
+  /// Edits a TEXT message's `content` or a media message's `caption`
+  /// (never both — matches the contract's per-type body). Applies the
+  /// server's returned `MessageResponseDTO` the same way a live
+  /// `MESSAGE_EDITED` socket echo would, so the "edited" tag and inbox
+  /// preview update identically whether this call's response or the
+  /// socket echo (which may also arrive) lands first.
+  Future<void> editMessage({
+    required ChatMessage message,
+    required String newText,
+  }) async {
+    final trimmed = newText.trim();
+    if (trimmed.isEmpty || message.id == null) return;
+    final isCaption = message.messageType != MessageType.text;
+    final updated = await IntegratedChatApiService.editMessage(
+      messageId: message.id!,
+      content: isCaption ? null : trimmed,
+      caption: isCaption ? trimmed : null,
+    );
+    _applyIncomingMessage(updated);
+  }
+
+  /// `forEveryone: false` ("Delete for me") removes the message from this
+  /// device's in-memory list only — nothing changes for the other side.
+  /// `forEveryone: true` ("Delete for all") keeps the bubble but flips it
+  /// to the deleted state on both sides.
+  Future<void> deleteMessage({
+    required ChatMessage message,
+    required bool forEveryone,
+  }) async {
+    if (message.id == null) return;
+    await IntegratedChatApiService.deleteMessage(
+      messageId: message.id!,
+      forEveryone: forEveryone,
+    );
+    if (!forEveryone) {
+      final list = _messagesByConversation[message.conversationId];
+      list?.removeWhere((m) => m.id == message.id);
+      notifyListeners();
+      return;
+    }
+    // A fresh ChatMessage (not copyWith) — copyWith only ever merges, it
+    // can't null out content/mediaUrl/caption, and a deleted-for-everyone
+    // message must hide all of that, not just flip a flag next to it.
+    final deleted = ChatMessage(
+      id: message.id,
+      clientMessageId: message.clientMessageId,
+      conversationId: message.conversationId,
+      senderId: message.senderId,
+      messageType: message.messageType,
+      status: message.status,
+      createdAt: message.createdAt,
+      deleted: true,
+      deletedForEveryone: true,
+      deletedAt: DateTime.now(),
+    );
+    _applyIncomingMessage(deleted);
+  }
+
+  Future<void> setFavorite({
+    required int conversationId,
+    required bool favorite,
+  }) async {
+    await IntegratedChatApiService.setFavorite(
+      conversationId: conversationId,
+      favorite: favorite,
+    );
+    final index = _conversations.indexWhere((c) => c.id == conversationId);
+    if (index != -1) {
+      _conversations[index] = _conversations[index].copyWith(
+        favorite: favorite,
+      );
+      notifyListeners();
+    }
+  }
+
+  /// Enforces the 3-pinned-chats limit client-side before ever calling the
+  /// backend (which also enforces it and would reject with
+  /// `CHAT_PIN_LIMIT_EXCEEDED` — [IntegratedChatApiService.setPin] turns
+  /// that into the same [ChatPinLimitExceededException] this throws, so
+  /// callers only need to handle the one exception type either way).
+  Future<void> setPin({required int conversationId, required bool pin}) async {
+    final index = _conversations.indexWhere((c) => c.id == conversationId);
+    final alreadyPinned = index != -1 && _conversations[index].pinned;
+    if (pin && !alreadyPinned) {
+      final pinnedCount = _conversations.where((c) => c.pinned).length;
+      if (pinnedCount >= maxPinnedConversations) {
+        throw ChatPinLimitExceededException();
+      }
+    }
+    await IntegratedChatApiService.setPin(conversationId: conversationId, pin: pin);
+    if (index != -1) {
+      _conversations[index] = _conversations[index].copyWith(
+        pinned: pin,
+        pinnedAt: pin ? DateTime.now() : null,
+        clearPinnedAt: !pin,
+      );
+      _resortConversations();
+      notifyListeners();
+    }
+  }
+
+  /// "Delete chat" (long-press selection → AppBar Delete). Per-user clear
+  /// from inbox, not a destructive delete — the other participant's copy
+  /// is untouched, and the backend brings it back into
+  /// [IntegratedChatApiService.getConversations] on its own once a new
+  /// message arrives (see [_bumpConversationPreview]'s re-fetch path).
+  /// Starting a fresh chat with the same person via New Chat already works
+  /// without any special-casing here too: [startDirectConversation] /
+  /// [sendChatRequest] / [respondToRequest] all unconditionally upsert the
+  /// conversation they get back, regardless of whether it was previously
+  /// cleared.
+  Future<void> deleteConversation(int conversationId) async {
+    final result = await IntegratedChatApiService.deleteConversation(
+      conversationId,
+    );
+    _removeConversationLocally(result.conversationId);
+  }
+
+  /// `CONVERSATION_DELETED` socket event — e.g. cleared from another of
+  /// this user's own devices.
+  void _handleConversationDeletedEvent(Map<String, dynamic> data) {
+    final conversationId = data['conversationId'];
+    if (conversationId is! int) return;
+    _removeConversationLocally(conversationId);
+  }
+
+  void _handleConversationUpsertEvent(Map<String, dynamic> data) {
+    try {
+      _upsertConversation(ChatConversation.fromJson(data));
+      notifyListeners();
+    } catch (_) {
+      // Malformed/unexpected shape — the next loadConversations() call
+      // (background 15s refresh, pull-to-refresh, or the MESSAGE event's
+      // own not-found fallback) reconciles the real state regardless.
+    }
+  }
+
+  void _removeConversationLocally(int conversationId) {
+    _conversations.removeWhere((c) => c.id == conversationId);
+    _messagesByConversation.remove(conversationId);
+    _isLoadingMessages.remove(conversationId);
+    _hasMoreMessages.remove(conversationId);
+    _messagePageLoaded.remove(conversationId);
+    _isTyping.remove(conversationId);
+    _socket.unsubscribeFromConversation(conversationId);
+    if (_openConversationId == conversationId) _openConversationId = null;
+
+    _lastDeletedConversationId = conversationId;
+    notifyListeners();
+    // One-shot: every listener synchronously reacted to the notify above
+    // (that's how ChangeNotifier works) by the time control gets back
+    // here, so it's safe to clear it right away rather than leave it
+    // sitting around for a later, unrelated rebuild to misread.
+    _lastDeletedConversationId = null;
+  }
+
+  // ---- Inbox tabs & search (All / Unread / Favorites) ----
+
+  bool get hasUnreadConversations => _conversations.any((c) => c.unreadCount > 0);
+  bool get hasFavoriteConversations => _conversations.any((c) => c.favorite);
+
+  List<ChatConversation> get unreadConversations =>
+      _conversations.where((c) => c.unreadCount > 0).toList();
+  List<ChatConversation> get favoriteConversations =>
+      _conversations.where((c) => c.favorite).toList();
+
+  /// Live client-side filter by participant name/title/last-message
+  /// preview — the inbox search bar's only data source, no API call.
+  List<ChatConversation> searchConversations(
+    String query, {
+    required int currentUserId,
+  }) {
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) return _conversations;
+    return _conversations.where((c) {
+      final title = c.displayTitle(currentUserId).toLowerCase();
+      final preview = (c.lastMessagePreview ?? '').toLowerCase();
+      return title.contains(q) || preview.contains(q);
+    }).toList();
+  }
+
+  // ---- Presence / date formatting (pure — no state) ----
+
+  static const _weekdayNames = [
+    'Monday',
+    'Tuesday',
+    'Wednesday',
+    'Thursday',
+    'Friday',
+    'Saturday',
+    'Sunday',
+  ];
+  static const _monthNames = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+
+  static String _formatTime(DateTime dt) {
+    final hour = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+    final minute = dt.minute.toString().padLeft(2, '0');
+    return '$hour:$minute ${dt.hour >= 12 ? 'PM' : 'AM'}';
+  }
+
+  static int _daysAgo(DateTime dt) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final that = DateTime(dt.year, dt.month, dt.day);
+    return today.difference(that).inDays;
+  }
+
+  /// AppBar subtitle for a direct chat: `"typing..."`, `"online"`, or the
+  /// formatted `"last seen ..."` string. [isTyping] takes priority over
+  /// both, matching how the chat detail screen's AppBar already treats it.
+  static String formatPresence(ChatPresence presence, {bool isTyping = false}) {
+    if (isTyping) return 'typing...';
+    if (presence.online) return 'online';
+    final seen = presence.lastSeenAt;
+    if (seen == null) return '';
+    final diff = _daysAgo(seen);
+    final day = diff == 0
+        ? 'today'
+        : diff == 1
+        ? 'yesterday'
+        : diff <= 6
+        ? _weekdayNames[seen.weekday - 1]
+        : '${seen.day} ${_monthNames[seen.month - 1]} ${seen.year}';
+    return 'last seen $day at ${_formatTime(seen)}';
+  }
+
+  /// Date-separator pill text in the message timeline: "Today",
+  /// "Yesterday", a weekday name for the past week, or "30 Nov 2026" for
+  /// anything older — no time, unlike [formatPresence].
+  static String formatDateSeparator(DateTime dt) {
+    final diff = _daysAgo(dt);
+    if (diff == 0) return 'Today';
+    if (diff == 1) return 'Yesterday';
+    if (diff <= 6) return _weekdayNames[dt.weekday - 1];
+    return '${dt.day} ${_monthNames[dt.month - 1]} ${dt.year}';
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -1098,6 +1809,10 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
       timer.cancel();
     }
     _pendingSendTimers.clear();
+    for (final timer in _typingExpiryTimers.values) {
+      timer.cancel();
+    }
+    _typingExpiryTimers.clear();
     _socket.disconnect();
     super.dispose();
   }
