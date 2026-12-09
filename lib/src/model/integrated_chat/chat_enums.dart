@@ -25,6 +25,8 @@ enum MessageType {
   audio,
   document,
   apk,
+  location,
+  contact,
   system;
 
   String get apiValue => name.toUpperCase();
@@ -41,6 +43,10 @@ enum MessageType {
         return MessageType.document;
       case 'APK':
         return MessageType.apk;
+      case 'LOCATION':
+        return MessageType.location;
+      case 'CONTACT':
+        return MessageType.contact;
       case 'SYSTEM':
         return MessageType.system;
       case 'TEXT':
@@ -81,6 +87,48 @@ enum MessageStatus {
       case 'SENDING':
       default:
         return MessageStatus.sending;
+    }
+  }
+}
+
+/// How long a pinned message stays pinned before it auto-expires.
+/// `always` never expires (`pinExpiresAt` stays null).
+enum PinDuration {
+  hours24,
+  days7,
+  always;
+
+  String get apiValue {
+    switch (this) {
+      case PinDuration.hours24:
+        return 'HOURS_24';
+      case PinDuration.days7:
+        return 'DAYS_7';
+      case PinDuration.always:
+        return 'ALWAYS';
+    }
+  }
+
+  String get label {
+    switch (this) {
+      case PinDuration.hours24:
+        return '24 hours';
+      case PinDuration.days7:
+        return '7 days';
+      case PinDuration.always:
+        return 'Always';
+    }
+  }
+
+  static PinDuration fromApi(String? value) {
+    switch ((value ?? '').toUpperCase()) {
+      case 'HOURS_24':
+        return PinDuration.hours24;
+      case 'DAYS_7':
+        return PinDuration.days7;
+      case 'ALWAYS':
+      default:
+        return PinDuration.always;
     }
   }
 }

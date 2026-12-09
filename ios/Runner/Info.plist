@@ -51,5 +51,7 @@
 		<string>Job Circle needs microphone access to record voice messages in chat.</string>
 		<key>NSContactsUsageDescription</key>
 		<string>Job Circle needs contacts access to find people you know who are already on the app and to let you start a chat with them.</string>
+		<key>NSLocationWhenInUseUsageDescription</key>
+		<string>Job Circle needs your location to let you share it in a chat.</string>
 	</dict>
 </plist>

@@ -12,7 +12,6 @@ import 'package:job_circle/src/provider/job_provider/job_page_provider.dart';
 import 'package:job_circle/src/provider/user_profile/user_profile_provider.dart';
 import 'package:job_circle/src/screen/career_preference.dart';
 import 'package:job_circle/src/screen/faq/faq_home_screen.dart';
-import 'package:job_circle/src/screen/integrated_chat/integrated_chat_list_screen.dart';
 import 'package:job_circle/src/screen/referal_program/joiners_home_page.dart';
 import 'package:job_circle/src/screen/screening/cv_screening_screen.dart';
 import 'package:job_circle/src/screen/screening/recompute_job_screen.dart';

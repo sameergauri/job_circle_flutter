@@ -1,4 +1,5 @@
 import 'package:job_circle/src/model/integrated_chat/chat_enums.dart';
+import 'package:job_circle/src/model/integrated_chat/chat_message_reaction_model.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_participant_model.dart';
 
 class ChatConversation {
@@ -15,6 +16,23 @@ class ChatConversation {
   final bool pinned;
   final DateTime? pinnedAt;
 
+  /// Id, sender, and delivery status of [lastMessagePreview] — used to show
+  /// the same Sent/Delivered/Read ticks on the inbox row's preview that
+  /// show inside the chat detail screen, only when this user sent it.
+  /// [lastMessageId] also confirms a live `STATUS` event is actually about
+  /// this conversation's current last message, not a stale earlier one.
+  /// All three are null together exactly when there's no visible last
+  /// message (empty or cleared chat).
+  final int? lastMessageId;
+  final int? lastMessageSenderId;
+  final MessageStatus? lastMessageStatus;
+
+  /// When set, this overlays [lastMessagePreview] in the inbox row (e.g.
+  /// "You reacted 👍 to ...") until a new message arrives or the reaction
+  /// is removed — never changes sort order or [unreadCount].
+  final LastReactionInfo? lastReaction;
+  final String? lastReactionPreview;
+
   ChatConversation({
     required this.id,
     required this.conversationType,
@@ -28,6 +46,11 @@ class ChatConversation {
     this.favorite = false,
     this.pinned = false,
     this.pinnedAt,
+    this.lastMessageId,
+    this.lastMessageSenderId,
+    this.lastMessageStatus,
+    this.lastReaction,
+    this.lastReactionPreview,
   });
 
   factory ChatConversation.fromJson(Map<String, dynamic> json) {
@@ -52,6 +75,15 @@ class ChatConversation {
       pinnedAt: json['pinnedAt'] != null
           ? DateTime.tryParse(json['pinnedAt'].toString())
           : null,
+      lastMessageId: json['lastMessageId'],
+      lastMessageSenderId: json['lastMessageSenderId'],
+      lastMessageStatus: json['lastMessageStatus'] != null
+          ? MessageStatus.fromApi(json['lastMessageStatus']?.toString())
+          : null,
+      lastReaction: json['lastReaction'] is Map<String, dynamic>
+          ? LastReactionInfo.fromJson(json['lastReaction'] as Map<String, dynamic>)
+          : null,
+      lastReactionPreview: json['lastReactionPreview']?.toString(),
     );
   }
 
@@ -88,20 +120,48 @@ class ChatConversation {
     bool? pinned,
     DateTime? pinnedAt,
     bool clearPinnedAt = false,
+    int? lastMessageId,
+    int? lastMessageSenderId,
+    MessageStatus? lastMessageStatus,
+    bool clearLastMessage = false,
+    LastReactionInfo? lastReaction,
+    String? lastReactionPreview,
+    bool clearLastReaction = false,
   }) {
     return ChatConversation(
       id: id,
       conversationType: conversationType,
       title: title,
       jobId: jobId,
-      lastMessagePreview: lastMessagePreview ?? this.lastMessagePreview,
-      lastMessageType: lastMessageType ?? this.lastMessageType,
-      lastMessageAt: lastMessageAt ?? this.lastMessageAt,
+      lastMessagePreview: clearLastMessage
+          ? null
+          : (lastMessagePreview ?? this.lastMessagePreview),
+      lastMessageType: clearLastMessage
+          ? null
+          : (lastMessageType ?? this.lastMessageType),
+      lastMessageAt: clearLastMessage
+          ? null
+          : (lastMessageAt ?? this.lastMessageAt),
       unreadCount: unreadCount ?? this.unreadCount,
       participants: participants ?? this.participants,
       favorite: favorite ?? this.favorite,
       pinned: pinned ?? this.pinned,
       pinnedAt: clearPinnedAt ? null : (pinnedAt ?? this.pinnedAt),
+      lastMessageId: clearLastMessage
+          ? null
+          : (lastMessageId ?? this.lastMessageId),
+      lastMessageSenderId: clearLastMessage
+          ? null
+          : (lastMessageSenderId ?? this.lastMessageSenderId),
+      lastMessageStatus: clearLastMessage
+          ? null
+          : (lastMessageStatus ?? this.lastMessageStatus),
+      lastReaction: (clearLastMessage || clearLastReaction)
+          ? null
+          : (lastReaction ?? this.lastReaction),
+      lastReactionPreview: (clearLastMessage || clearLastReaction)
+          ? null
+          : (lastReactionPreview ?? this.lastReactionPreview),
     );
   }
 }

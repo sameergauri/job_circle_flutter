@@ -1,4 +1,4 @@
-// ignore_for_file: use_build_context_synchronously, invalid_use_of_visible_for_testing_member, invalid_use_of_protected_member
+// ignore_for_file: curly_braces_in_flow_control_structures, use_build_context_synchronously, invalid_use_of_visible_for_testing_member, invalid_use_of_protected_member
 // ignore_for_file: todo
 
 import 'package:flutter/material.dart';

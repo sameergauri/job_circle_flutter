@@ -1,5 +1,7 @@
 // lib/src/screen/business_job/job_post/job_post_page_start_for_consultancy.dart
 
+// ignore_for_file: unnecessary_null_comparison
+
 import 'package:flutter/material.dart';
 import 'package:job_circle/custom_icon_url.dart';
 import 'package:job_circle/src/constants/colors.dart';
@@ -219,7 +221,7 @@ class _JobPostStartPageForConsultancyState
         hintText: "Client company name",
         title: "Hiring For*",
         onIdSelected: (id) {
-          provider.setSelectedCompanyId(id ?? 0);
+          provider.setSelectedCompanyId(id);
           setState(() {
             _isHiringForFromDropdown = (id != null && id != 0);
           });

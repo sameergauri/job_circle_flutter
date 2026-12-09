@@ -5,7 +5,6 @@ import 'package:job_circle/src/constants/colors.dart';
 import 'package:job_circle/src/constants/enum.dart';
 import 'package:job_circle/src/provider/user_profile/user_profile_provider.dart';
 import 'package:job_circle/src/services/navigation/navigation_services.dart';
-import 'package:job_circle/src/utils/custom_get_month.dart';
 import 'package:job_circle/src/widgets/custom_network_image.dart';
 import 'package:job_circle/src/widgets/list_tile/custom_list_tile.dart';
 import 'package:job_circle/src/widgets/profile/profile_edit.dart/profile_education_edit.dart';

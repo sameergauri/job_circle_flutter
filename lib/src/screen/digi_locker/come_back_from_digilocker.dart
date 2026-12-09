@@ -1,7 +1,7 @@
+//ignore_for_file: todo
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:job_circle/src/constants/colors.dart';
-import 'package:job_circle/src/constants/custom_snackbar.dart';
 import 'package:job_circle/src/provider/digi_locker/digilocker_status_provider.dart';
 import 'package:job_circle/src/provider/user_profile/user_profile_provider.dart';
 import 'package:job_circle/src/screen/digi_locker/selfi_capture_screen.dart';

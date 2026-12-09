@@ -1,3 +1,5 @@
+// ignore_for_file: deprecated_member_use, unnecessary_underscores
+
 import 'package:flutter/material.dart';
 import 'package:job_circle/src/model/screening/cv_match_response_model.dart';
 import 'package:job_circle/src/provider/screening/cv_screening_provider.dart';

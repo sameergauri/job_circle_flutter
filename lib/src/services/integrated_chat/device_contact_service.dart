@@ -21,6 +21,24 @@ class ContactsLoadResult {
       permissionStatus == PermissionStatus.limited;
 }
 
+/// What [DeviceContactService.loadAllForSharing] found — same
+/// permission-vs-empty distinction as [ContactsLoadResult], but carrying
+/// full device [Contact] objects (name/phones/email/organization) for the
+/// chat contact-share picker instead of [SyncedContact]s.
+class ContactsPickResult {
+  final PermissionStatus permissionStatus;
+  final List<Contact> contacts;
+
+  const ContactsPickResult({
+    required this.permissionStatus,
+    required this.contacts,
+  });
+
+  bool get permissionGranted =>
+      permissionStatus == PermissionStatus.granted ||
+      permissionStatus == PermissionStatus.limited;
+}
+
 /// Device phonebook access (`flutter_contacts`) and the SMS invite composer
 /// (`url_launcher`). Pure device I/O — no `ChangeNotifier`/UI/BuildContext;
 /// [IntegratedChatProvider] is the only caller.
@@ -143,6 +161,64 @@ class DeviceContactService {
       await FlutterContacts.update(
         existing.copyWith(name: updatedName, phones: updatedPhones),
       );
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Every device contact with at least a name or a phone number, carrying
+  /// phone/email/organization properties for the in-app contact-share
+  /// picker. Distinct from [loadAll] (which only reads phones, and merges
+  /// against the backend's sync response) — sharing a contact in chat needs
+  /// the raw device [Contact], not a [SyncedContact].
+  static Future<ContactsPickResult> loadAllForSharing() async {
+    final status = await requestPermission();
+    if (!_isGranted(status)) {
+      return ContactsPickResult(permissionStatus: status, contacts: const []);
+    }
+    try {
+      final contacts = await FlutterContacts.getAll(
+        properties: {
+          ContactProperty.name,
+          ContactProperty.phone,
+          ContactProperty.email,
+          ContactProperty.organization,
+        },
+      );
+      contacts.sort(
+        (a, b) => (a.displayName ?? '').toLowerCase().compareTo(
+          (b.displayName ?? '').toLowerCase(),
+        ),
+      );
+      return ContactsPickResult(permissionStatus: status, contacts: contacts);
+    } catch (_) {
+      return ContactsPickResult(permissionStatus: status, contacts: const []);
+    }
+  }
+
+  /// Saves a contact shared over chat into the device's phonebook. Returns
+  /// false if permission was denied or the save failed for any other
+  /// reason — the caller shows the same plain failure message either way.
+  static Future<bool> saveSharedContact({
+    required String fullName,
+    required List<String> phones,
+    String? email,
+    String? organization,
+  }) async {
+    if (!await hasPermission()) return false;
+    try {
+      final contact = Contact(
+        name: Name(first: fullName),
+        phones: phones.map((p) => Phone(number: p)).toList(),
+        emails: email != null && email.isNotEmpty
+            ? [Email(address: email)]
+            : const [],
+        organizations: organization != null && organization.isNotEmpty
+            ? [Organization(name: organization)]
+            : const [],
+      );
+      await FlutterContacts.create(contact);
       return true;
     } catch (_) {
       return false;

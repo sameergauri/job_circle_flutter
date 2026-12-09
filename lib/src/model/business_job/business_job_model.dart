@@ -1,3 +1,5 @@
+// ignore_for_file: unintended_html_in_doc_comment
+
 import 'package:job_circle/src/model/job_model/job_detail_page_model.dart'
     show JobDetailScreeningQuestion;
 import 'package:job_circle/src/model/location_model.dart';

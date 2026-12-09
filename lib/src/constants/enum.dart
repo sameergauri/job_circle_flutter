@@ -47,6 +47,7 @@ enum ESharedPreferences {
   msg,
   theme_mode,
   sim_consent_agreed,
+  chat_recent_reaction_emojis,
 }
 
 enum EPartnerApproval {

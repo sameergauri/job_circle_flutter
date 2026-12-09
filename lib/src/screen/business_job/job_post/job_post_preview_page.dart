@@ -521,7 +521,7 @@ class _JobPostPreviewPageState extends State<JobPostPreviewPage> {
     return "$minStr - $maxStr $suffix";
   }
 
-  /// Converts List<TempScreeningQuestions> to either ScreeningQuestion or JobDetailScreeningQuestion
+  // Converts List<TempScreeningQuestions> to either ScreeningQuestion or JobDetailScreeningQuestion
   List<T> convertToScreeningQuestions<T>({
     required List<TempScreeningQuestions> tempQuestions,
     required bool

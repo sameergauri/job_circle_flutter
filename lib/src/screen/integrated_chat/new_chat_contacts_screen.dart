@@ -1,3 +1,5 @@
+// ignore_for_file: unused_element
+
 import 'package:flutter/material.dart';
 import 'package:flutter_contacts/flutter_contacts.dart' show PermissionStatus;
 import 'package:job_circle/global.dart';
@@ -23,11 +25,15 @@ class NewChatContactsScreen extends StatefulWidget {
   State<NewChatContactsScreen> createState() => _NewChatContactsScreenState();
 }
 
-class _NewChatContactsScreenState extends State<NewChatContactsScreen> {
+class _NewChatContactsScreenState extends State<NewChatContactsScreen>
+    with TickerProviderStateMixin {
   final _searchController = TextEditingController();
   String _query = '';
   final Set<String> _busyNumbers = {};
   _ContactsTab _activeTab = _ContactsTab.circle;
+
+  TabController? _tabController;
+  List<_ContactsTab> _tabKeys = const [_ContactsTab.phone];
 
   @override
   void initState() {
@@ -43,6 +49,7 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen> {
   @override
   void dispose() {
     _searchController.dispose();
+    _tabController?.dispose();
     super.dispose();
   }
 
@@ -246,43 +253,80 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen> {
     );
   }
 
-  /// Only re-sets state if the tab actually needs to change — never calls
-  /// setState unconditionally from build().
-  void _fallBackToPhoneIfTabInvalid(IntegratedChatProvider provider) {
-    if (_activeTab != _ContactsTab.circle || provider.hasCircleContacts) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) setState(() => _activeTab = _ContactsTab.phone);
-    });
+  String _tabLabel(_ContactsTab tab) {
+    switch (tab) {
+      case _ContactsTab.circle:
+        return 'My Circle';
+      case _ContactsTab.phone:
+        return 'Phone Contact';
+    }
   }
 
-  /// Same underline-tab look as [IntegratedChatListScreen]'s inbox tabs —
-  /// bold heading-colored text with a short red bar when selected, muted
-  /// regular-weight text with no bar otherwise.
-  Widget _tabItem(String label, _ContactsTab tab, AppColors colors) {
-    final selected = _activeTab == tab;
-    return Padding(
-      padding: const EdgeInsets.only(right: 24),
-      child: InkWell(
-        onTap: () => setState(() => _activeTab = tab),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            customText(
-              title: label,
-              fontSize: 14,
-              fontWeight: selected ? FontWeight.bold : FontWeight.normal,
-              color: selected ? colors.headingColor : colors.subTitleColor,
+  /// Recreates [_tabController] only when the set of available tabs
+  /// actually changed (e.g. "My Circle" just appeared/disappeared) — keeps
+  /// whichever tab was active if it's still available, falling back to
+  /// "Phone Contact" otherwise. Lets `TabBar`/`TabBarView` swipe between
+  /// tabs instead of the old manual tap-only underline.
+  void _syncTabController(List<_ContactsTab> keys) {
+    if (_tabController != null && _listEqualsInOrder(_tabKeys, keys)) return;
+    final previousTab = _activeTab;
+    _tabKeys = keys;
+    final restoredIndex = keys.indexOf(previousTab);
+    _tabController?.dispose();
+    _tabController =
+        TabController(
+          length: keys.length,
+          vsync: this,
+          initialIndex: restoredIndex != -1
+              ? restoredIndex
+              : keys.indexOf(_ContactsTab.phone).clamp(0, keys.length - 1),
+        )..addListener(() {
+          final index = _tabController!.index;
+          if (index < _tabKeys.length && _tabKeys[index] != _activeTab) {
+            setState(() => _activeTab = _tabKeys[index]);
+          }
+        });
+    _activeTab = keys[_tabController!.index];
+  }
+
+  bool _listEqualsInOrder(List<_ContactsTab> a, List<_ContactsTab> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  Widget _contactsListView(
+    _ContactsTab tab,
+    IntegratedChatProvider provider,
+    AppColors colors,
+  ) {
+    final source = tab == _ContactsTab.circle
+        ? provider.circleContacts
+        : provider.phoneContacts;
+    final filtered = provider.searchContacts(source, _query);
+    return filtered.isEmpty
+        ? Center(
+            child: customText(
+              title: _query.trim().isEmpty
+                  ? (tab == _ContactsTab.circle
+                        ? 'No chats yet'
+                        : 'No contacts here')
+                  : 'No matches',
+              color: colors.subTitleColor,
             ),
-            const SizedBox(height: 6),
-            Container(
-              height: 2,
-              width: 26,
-              color: selected ? const Color(0xFFE53935) : Colors.transparent,
-            ),
-          ],
-        ),
-      ),
-    );
+          )
+        : RefreshIndicator(
+            onRefresh: provider.refreshContacts,
+            child: tab == _ContactsTab.circle
+                ? ListView(
+                    children: filtered
+                        .map((c) => _contactTile(c, colors, showPhone: false))
+                        .toList(),
+                  )
+                : _buildPhoneContactList(filtered, colors),
+          );
   }
 
   @override
@@ -396,58 +440,46 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen> {
             );
           }
 
-          _fallBackToPhoneIfTabInvalid(provider);
-
           final hasCircle = provider.hasCircleContacts;
-          final activeTab = (_activeTab == _ContactsTab.circle && !hasCircle)
-              ? _ContactsTab.phone
-              : _activeTab;
-          final source = activeTab == _ContactsTab.circle
-              ? provider.circleContacts
-              : provider.phoneContacts;
-          final filtered = provider.searchContacts(source, _query);
+          final tabKeys = <_ContactsTab>[
+            if (hasCircle) _ContactsTab.circle,
+            _ContactsTab.phone,
+          ];
+          _syncTabController(tabKeys);
 
           return Column(
             children: [
-              Container(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-                decoration: BoxDecoration(
-                  border: Border(
-                    bottom: BorderSide(
-                      color: colors.bottomsheerCard1Color ?? Colors.grey.shade300,
-                      width: 1,
-                    ),
+              if (tabKeys.length > 1)
+                TabBar(
+                  controller: _tabController,
+                  isScrollable: true,
+                  tabAlignment: TabAlignment.start,
+                  dividerColor: Colors.transparent,
+                  indicatorSize: TabBarIndicatorSize.label,
+                  indicatorColor: const Color(0xFFE53935),
+                  indicatorWeight: 2,
+                  labelColor: colors.headingColor,
+                  unselectedLabelColor: colors.subTitleColor,
+                  labelStyle: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
                   ),
+                  splashFactory: NoSplash.splashFactory,
+                  unselectedLabelStyle: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.normal,
+                  ),
+                  tabs: tabKeys
+                      .map((tab) => Tab(text: _tabLabel(tab)))
+                      .toList(),
                 ),
-                child: Row(
-                  children: [
-                    if (hasCircle) _tabItem('My Circle', _ContactsTab.circle, colors),
-                    _tabItem('Phone Contact', _ContactsTab.phone, colors),
-                  ],
-                ),
-              ),
               Expanded(
-                child: filtered.isEmpty
-                    ? Center(
-                        child: customText(
-                          title: _query.trim().isEmpty
-                              ? (activeTab == _ContactsTab.circle
-                                  ? 'No chats yet'
-                                  : 'No contacts here')
-                              : 'No matches',
-                          color: colors.subTitleColor,
-                        ),
-                      )
-                    : RefreshIndicator(
-                        onRefresh: provider.refreshContacts,
-                        child: activeTab == _ContactsTab.circle
-                            ? ListView(
-                                children: filtered
-                                    .map((c) => _contactTile(c, colors))
-                                    .toList(),
-                              )
-                            : _buildPhoneContactList(filtered, colors),
-                      ),
+                child: TabBarView(
+                  controller: _tabController,
+                  children: tabKeys
+                      .map((tab) => _contactsListView(tab, provider, colors))
+                      .toList(),
+                ),
               ),
             ],
           );
@@ -456,7 +488,10 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen> {
     );
   }
 
-  Widget _buildPhoneContactList(List<SyncedContact> filtered, AppColors colors) {
+  Widget _buildPhoneContactList(
+    List<SyncedContact> filtered,
+    AppColors colors,
+  ) {
     final registered = filtered
         .where((c) => c.relationship != ContactRelationship.notRegistered)
         .toList();
@@ -468,7 +503,7 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen> {
       children: [
         if (registered.isNotEmpty) ...[
           _sectionHeader('On Job Circle', colors),
-          ...registered.map((c) => _contactTile(c, colors)),
+          ...registered.map((c) => _contactTile(c, colors, showPhone: false)),
         ],
         if (notRegistered.isNotEmpty) ...[
           _sectionHeader('Invite to Job Circle', colors),
@@ -495,7 +530,11 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen> {
     fontWeight: FontWeight.bold,
   );
 
-  Widget _contactTile(SyncedContact contact, AppColors colors) {
+  Widget _contactTile(
+    SyncedContact contact,
+    AppColors colors, {
+    bool showPhone = true,
+  }) {
     final busy = _busyNumbers.contains(contact.normalizedPhone);
     final avatar = contact.profileImageUrl;
     return ListTile(
@@ -522,11 +561,13 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen> {
         fontWeight: FontWeight.w600,
         color: colors.headingColor,
       ),
-      subtitle: customText(
-        title: contact.phone,
-        fontSize: 12,
-        color: colors.subTitleColor,
-      ),
+      subtitle: showPhone
+          ? customText(
+              title: contact.phone,
+              fontSize: 12,
+              color: colors.subTitleColor,
+            )
+          : null,
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -546,7 +587,11 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen> {
           // there is to say (Chat / Accept / Request / Invite).
           if (!busy && contact.relationship == ContactRelationship.requestSent)
             PopupMenuButton<String>(
-              icon: Icon(Icons.more_vert, color: colors.subTitleColor, size: 20),
+              icon: Icon(
+                Icons.more_vert,
+                color: colors.subTitleColor,
+                size: 20,
+              ),
               onSelected: (_) => _withdraw(contact),
               itemBuilder: (_) => const [
                 PopupMenuItem(value: 'withdraw', child: Text('Withdrawn')),

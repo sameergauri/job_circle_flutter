@@ -7,6 +7,7 @@ list(APPEND FLUTTER_PLUGIN_LIST
   audioplayers_windows
   emoji_picker_flutter
   flutter_inappwebview_windows
+  geolocator_windows
   pdfx
   permission_handler_windows
   printing

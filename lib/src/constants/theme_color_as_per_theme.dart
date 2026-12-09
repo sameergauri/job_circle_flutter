@@ -63,6 +63,10 @@ final lightThemeData = ThemeData(
       recruiterCardBgColor: Constants.white,
       mailCallIconColor: Constants.darkBlue,
       chatIconColor: Constants.darkgreen,
+      // WhatsApp-inspired, tuned to this light theme's own green accent
+      // rather than lifted verbatim from WhatsApp's palette.
+      chatBubbleSentColor: const Color(0xFFDCF4D4),
+      chatAccentColor: const Color(0xFF2BA84A),
       shadowColor: Constants.lightdull,
       bottomsheetbgColor: Constants.white,
       bottomsheerCard1Color: Constants.lightdull,
@@ -137,6 +141,11 @@ final darkThemeData = ThemeData.dark().copyWith(
       recruiterCardBgColor: Constants.cardColor,
       mailCallIconColor: Constants.darkThemeTabTextColor,
       chatIconColor: Constants.darkThemeTabTextColor,
+      // WhatsApp-inspired dark-mode chat accent/bubble — deliberately kept
+      // green (unlike the grey [chatIconColor] ends up resolving to in
+      // dark mode) since that's also used outside the chat feature.
+      chatBubbleSentColor: const Color(0xFF1F5C44),
+      chatAccentColor: const Color(0xFF34B560),
       shadowColor: Constants.black,
       bottomsheetbgColor: Constants.normalAppBarColor,
       bottomsheerCard1Color: Constants.cardColor,

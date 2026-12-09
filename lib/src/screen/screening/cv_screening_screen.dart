@@ -1,3 +1,5 @@
+// ignore_for_file: deprecated_member_use
+
 import 'package:flutter/material.dart';
 import 'package:job_circle/src/provider/screening/cv_screening_provider.dart';
 import 'package:job_circle/src/screen/screening/cv_profile_edit.dart';

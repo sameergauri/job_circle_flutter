@@ -46,6 +46,25 @@ class Constants {
   static const sharlogoColor = Color(0xfff5170ff);
 }
 
+/// Curated chat avatar palette — deliberately theme-independent (stays
+/// vivid in both Light and Dark mode, like WhatsApp/Telegram's own avatar
+/// colors) so a conversation's avatar color is stable and consistent
+/// between the chat list and the chat detail AppBar.
+const List<Color> chatAvatarPalette = [
+  Color(0xFFE57373),
+  Color(0xFF64B5F6),
+  Color(0xFF81C784),
+  Color(0xFFFFB74D),
+  Color(0xFFBA68C8),
+  Color(0xFF4DB6AC),
+  Color(0xFFF06292),
+  Color(0xFF9575CD),
+];
+
+/// Deterministic per-conversation pick from [chatAvatarPalette].
+Color chatAvatarColorFor(int conversationId) =>
+    chatAvatarPalette[conversationId % chatAvatarPalette.length];
+
 class AppColors extends ThemeExtension<AppColors> {
   final Color? bgColor;
   final Color? headingColor;
@@ -88,6 +107,12 @@ class AppColors extends ThemeExtension<AppColors> {
   final Color? recruiterCardBgColor;
   final Color? mailCallIconColor;
   final Color? chatIconColor;
+  // WhatsApp-inspired chat bubble/accent colors — used only by the
+  // integrated chat list/detail screens, kept separate from [chatIconColor]
+  // since that field is also used outside the chat feature (e.g. the
+  // recruiter card) and shouldn't change there.
+  final Color? chatBubbleSentColor;
+  final Color? chatAccentColor;
   final Color? shadowColor;
   // joiners page colors can be added here
   final Color? subTitleColor;
@@ -140,6 +165,8 @@ class AppColors extends ThemeExtension<AppColors> {
     required this.recruiterCardBgColor,
     required this.mailCallIconColor,
     required this.chatIconColor,
+    required this.chatBubbleSentColor,
+    required this.chatAccentColor,
     required this.shadowColor,
     required this.bottomsheetbgColor,
     required this.bottomsheerCard1Color,
@@ -189,6 +216,8 @@ class AppColors extends ThemeExtension<AppColors> {
     Color? recruiterCardBgColor,
     Color? mailCallIconColor,
     Color? chatIconColor,
+    Color? chatBubbleSentColor,
+    Color? chatAccentColor,
     Color? shadowColor,
     Color? bottomsheetbgColor,
     Color? bottomsheerCard1Color,
@@ -247,6 +276,8 @@ class AppColors extends ThemeExtension<AppColors> {
       recruiterCardBgColor: recruiterCardBgColor ?? this.recruiterCardBgColor,
       mailCallIconColor: mailCallIconColor ?? this.mailCallIconColor,
       chatIconColor: chatIconColor ?? this.chatIconColor,
+      chatBubbleSentColor: chatBubbleSentColor ?? this.chatBubbleSentColor,
+      chatAccentColor: chatAccentColor ?? this.chatAccentColor,
       shadowColor: shadowColor ?? this.shadowColor,
       bottomsheetbgColor: bottomsheetbgColor ?? this.bottomsheetbgColor,
       bottomsheerCard1Color:
@@ -377,6 +408,12 @@ class AppColors extends ThemeExtension<AppColors> {
         t,
       ),
       chatIconColor: Color.lerp(chatIconColor, other.chatIconColor, t),
+      chatBubbleSentColor: Color.lerp(
+        chatBubbleSentColor,
+        other.chatBubbleSentColor,
+        t,
+      ),
+      chatAccentColor: Color.lerp(chatAccentColor, other.chatAccentColor, t),
       shadowColor: Color.lerp(shadowColor, other.shadowColor, t),
       bottomsheetbgColor: Color.lerp(
         bottomsheetbgColor,

@@ -8,10 +8,10 @@ class GlobalConstants {
   static const API_Host_one = !kIsWeb
       ? //TODO:: For App
         // ec2
-        // "ec2-13-200-109-136.ap-south-1.compute.amazonaws.com:9090"
-        // local
-        // "192.168.1.103:8081"
-        "192.168.1.101:9090"
+        "ec2-13-200-109-136.ap-south-1.compute.amazonaws.com:9090"
+      // local
+      // "192.168.1.103:8081"
+      // "192.168.1.101:9090"
       //TODO:: For Website......
       : "api.jobcircle.co.in";
   static const ASSET_URL = "https://job-circle.s3.ap-south-1.amazonaws.com/";
@@ -266,4 +266,37 @@ class GlobalConstants {
   static const integratedChatMessageUrl = '$_integratedChatBaseUrl/messages/';
   // Append "<conversationId>/favorite" or "<conversationId>/pin" to
   // integratedChatConversationUrl for those PATCH calls.
+
+  // ---- Message pinning (shared across all conversation participants,
+  // max 4 active pins per conversation — separate from the 3-pinned-chats
+  // conversation pin above). Append "<messageId>/pin" to
+  // integratedChatMessageUrl for POST (pin/unpin) and DELETE (unpin).
+  // Append "<conversationId>/messages/pinned" to
+  // integratedChatConversationUrl for the GET listing.
+
+  // ---- Clear chat (messages only — conversation stays in the inbox) ----
+  // Append "<conversationId>/clear" to integratedChatConversationUrl for
+  // this POST call.
+
+  // ---- Message reactions (shared across conversation participants, one
+  // reaction per user per message) ----
+  // Append "<messageId>/reactions" to integratedChatMessageUrl —
+  // POST body {"emoji": "👍"} to react/toggle/update, DELETE to remove.
+
+  // ---- Starred messages ----
+  // POST body: { "messageIds": [...], "starred": true|false }.
+  static const integratedChatStarMessagesUrl =
+      '$_integratedChatBaseUrl/messages/star';
+  // GET, append "?page=&size=&q=&conversationId="; DELETE (+ "?conversationId=")
+  // to unstar all.
+  static const integratedChatStarredMessagesUrl =
+      '$_integratedChatBaseUrl/messages/starred';
+
+  // ---- Quick replies ----
+  // GET, append "?q=" to search. POST to create.
+  static const integratedChatQuickRepliesUrl =
+      '$_integratedChatBaseUrl/quick-replies';
+  // Append "<id>" — PATCH to update, DELETE to delete.
+  static const integratedChatQuickReplyUrl =
+      '$_integratedChatBaseUrl/quick-replies/';
 }

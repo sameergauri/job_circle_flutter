@@ -1,16 +1,18 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:job_circle/custom_icon_url.dart';
 import 'package:job_circle/src/constants/colors.dart';
 import 'package:job_circle/src/constants/custom_snackbar.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_conversation_model.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_enums.dart';
 import 'package:job_circle/src/provider/integrated_chat/integrated_chat_provider.dart';
-import 'package:job_circle/src/provider/user_profile/user_profile_provider.dart';
+import 'package:job_circle/src/screen/integrated_chat/chat_settings_screen.dart';
 import 'package:job_circle/src/screen/integrated_chat/integrated_chat_detail_screen.dart';
 import 'package:job_circle/src/screen/integrated_chat/new_chat_contacts_screen.dart';
-import 'package:job_circle/src/screen/settings/settings_home_page.dart';
+import 'package:job_circle/src/screen/integrated_chat/starred_messages_screen.dart';
 import 'package:job_circle/src/services/integrated_chat/integrated_chat_api_service.dart';
+import 'package:job_circle/src/widgets/custom_network_image.dart';
 import 'package:job_circle/src/widgets/text/custom_text.dart';
 import 'package:provider/provider.dart';
 
@@ -24,12 +26,17 @@ class IntegratedChatListScreen extends StatefulWidget {
       _IntegratedChatListScreenState();
 }
 
-class _IntegratedChatListScreenState extends State<IntegratedChatListScreen> {
+class _IntegratedChatListScreenState extends State<IntegratedChatListScreen>
+    with TickerProviderStateMixin {
   Timer? _refreshTimer;
   _InboxTab _activeTab = _InboxTab.all;
   bool _isSearching = false;
   final _searchController = TextEditingController();
   String _query = '';
+
+  // ---- Swipeable tabs (All / Unread / Favorites) ----
+  TabController? _tabController;
+  List<_InboxTab> _tabKeys = const [_InboxTab.all];
 
   // ---- WhatsApp-style multi-select (long-press) ----
   final Set<int> _selectedIds = {};
@@ -56,7 +63,66 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen> {
   void dispose() {
     _refreshTimer?.cancel();
     _searchController.dispose();
+    _tabController?.dispose();
     super.dispose();
+  }
+
+  String _tabLabel(_InboxTab tab) {
+    switch (tab) {
+      case _InboxTab.unread:
+        return 'Unread';
+      case _InboxTab.favorites:
+        return 'Favourites';
+      case _InboxTab.all:
+        return 'All';
+    }
+  }
+
+  List<ChatConversation> _filterForTab(
+    _InboxTab tab,
+    List<ChatConversation> source,
+  ) {
+    switch (tab) {
+      case _InboxTab.unread:
+        return source.where((c) => c.unreadCount > 0).toList();
+      case _InboxTab.favorites:
+        return source.where((c) => c.favorite).toList();
+      case _InboxTab.all:
+        return source;
+    }
+  }
+
+  /// Recreates [_tabController] only when the set of available tabs
+  /// actually changed (e.g. the Unread badge just cleared) — keeps
+  /// whichever tab was active if it's still available, falling back to
+  /// "All" otherwise. Lets `TabBar`/`TabBarView` swipe between tabs
+  /// instead of the old manual tap-only underline.
+  void _syncTabController(List<_InboxTab> keys) {
+    if (_tabController != null && _listEqualsInOrder(_tabKeys, keys)) return;
+    final previousTab = _activeTab;
+    _tabKeys = keys;
+    final restoredIndex = keys.indexOf(previousTab);
+    _tabController?.dispose();
+    _tabController =
+        TabController(
+          length: keys.length,
+          vsync: this,
+          initialIndex: restoredIndex != -1 ? restoredIndex : 0,
+        )..addListener(() {
+          final index = _tabController!.index;
+          if (index < _tabKeys.length && _tabKeys[index] != _activeTab) {
+            setState(() => _activeTab = _tabKeys[index]);
+          }
+        });
+    _activeTab = keys[_tabController!.index];
+  }
+
+  bool _listEqualsInOrder(List<_InboxTab> a, List<_InboxTab> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   String _timeLabel(DateTime? dt) {
@@ -92,6 +158,30 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen> {
     }
   }
 
+  /// Mirrors the delivery tick shown inside the chat detail screen, sized
+  /// for the inbox row — only ever shown when the current user sent the
+  /// conversation's last message.
+  Widget? _previewStatusIcon(MessageStatus? status, AppColors colors) {
+    switch (status) {
+      case MessageStatus.sending:
+        return Icon(Icons.access_time, size: 12, color: colors.subTitleColor);
+      case MessageStatus.sent:
+        return Icon(Icons.check, size: 14, color: colors.subTitleColor);
+      case MessageStatus.delivered:
+        return Icon(Icons.done_all, size: 14, color: colors.subTitleColor);
+      case MessageStatus.read:
+        return const Icon(Icons.done_all, size: 14, color: Color(0xFF53BDEB));
+      case MessageStatus.failed:
+        return const Icon(
+          Icons.error_outline,
+          size: 12,
+          color: Colors.redAccent,
+        );
+      case null:
+        return null;
+    }
+  }
+
   void _toggleSearch() {
     setState(() {
       _isSearching = !_isSearching;
@@ -118,35 +208,63 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen> {
     setState(() => _selectedIds.addAll(visible.map((c) => c.id)));
   }
 
-  Future<void> _bulkFavorite() async {
-    final provider = context.read<IntegratedChatProvider>();
-    final ids = _selectedIds.toList();
-    final count = ids.length;
-    _clearSelection();
-    for (final id in ids) {
-      await provider.setFavorite(conversationId: id, favorite: true);
+  ChatConversation? _conversationById(IntegratedChatProvider provider, int id) {
+    for (final c in provider.conversations) {
+      if (c.id == id) return c;
     }
+    return null;
+  }
+
+  /// Whether any currently-selected conversation is already a favorite —
+  /// drives whether the AppBar heart icon shows filled (Unfavorite) or
+  /// outline (Favorite), and which way tapping it goes.
+  bool _anySelectedFavorited(IntegratedChatProvider provider) {
+    return _selectedIds.any(
+      (id) => _conversationById(provider, id)?.favorite ?? false,
+    );
+  }
+
+  /// Adds every selected chat to Favorites (no limit) — unless any selected
+  /// chat is already favorited, in which case it removes favorite status
+  /// from just the already-favorited ones among the selection.
+  Future<void> _bulkFavoriteToggle() async {
+    final provider = context.read<IntegratedChatProvider>();
+    final unfavorite = _anySelectedFavorited(provider);
+    final ids = _selectedIds.toList();
+    _clearSelection();
+    var count = 0;
+    for (final id in ids) {
+      final conversation = _conversationById(provider, id);
+      if (conversation == null) continue;
+      if (unfavorite && !conversation.favorite) continue;
+      await provider.setFavorite(conversationId: id, favorite: !unfavorite);
+      count++;
+    }
+    if (count == 0) return;
     CustomSnackbar.show(
-      count == 1 ? 'Added to favorites' : '$count chats added to favorites',
+      unfavorite
+          ? (count == 1
+                ? 'Removed from favourites'
+                : '$count chats removed from favourites')
+          : (count == 1
+                ? 'Added to favourites'
+                : '$count chats added to favourites'),
       false,
     );
   }
 
-  Future<void> _bulkPin() async {
-    if (_selectedIds.length > 3) {
-      CustomSnackbar.show('You can pin up to 3 chats only', true);
-      return;
-    }
+  /// Only ever called when exactly one chat is selected — pins it if it
+  /// isn't pinned yet, unpins it otherwise.
+  Future<void> _toggleSinglePin(ChatConversation conversation) async {
     final provider = context.read<IntegratedChatProvider>();
-    final ids = _selectedIds.toList();
     _clearSelection();
-    for (final id in ids) {
-      try {
-        await provider.setPin(conversationId: id, pin: true);
-      } on ChatPinLimitExceededException catch (e) {
-        CustomSnackbar.show(e.toString(), true);
-        return;
-      }
+    try {
+      await provider.setPin(
+        conversationId: conversation.id,
+        pin: !conversation.pinned,
+      );
+    } on ChatPinLimitExceededException catch (e) {
+      CustomSnackbar.show(e.toString(), true);
     }
   }
 
@@ -208,12 +326,10 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen> {
     }
   }
 
-  Future<void> _openSettings() async {
-    final profile = context.read<ProfileProvider>().profile;
-    if (profile == null) return;
+  void _openSettings() {
     Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => SettingHomePage(profile: profile)),
+      MaterialPageRoute(builder: (_) => const ChatSettingsScreen()),
     );
   }
 
@@ -233,7 +349,10 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen> {
         _selectAll(visible);
         break;
       case 'starred':
-        _bulkFavorite();
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const StarredMessagesScreen()),
+        );
         break;
     }
   }
@@ -252,6 +371,9 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen> {
       onSelected: (value) => _handleMenuSelection(value, provider, visible),
       itemBuilder: (context) {
         if (_isSelecting) {
+          // "Starred" is hidden entirely while anything is selected, and
+          // "Select all" makes no sense when there's only one chat total.
+          if (visible.length <= 1) return const [];
           return [
             PopupMenuItem(
               value: 'select_all',
@@ -259,10 +381,6 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen> {
                 title: 'Select all',
                 color: colors.headingColor,
               ),
-            ),
-            PopupMenuItem(
-              value: 'starred',
-              child: customText(title: 'Starred', color: colors.headingColor),
             ),
           ];
         }
@@ -276,53 +394,12 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen> {
               value: 'read_all',
               child: customText(title: 'Read all', color: colors.headingColor),
             ),
+          PopupMenuItem(
+            value: 'starred',
+            child: customText(title: 'Starred', color: colors.headingColor),
+          ),
         ];
       },
-    );
-  }
-
-  /// Only re-sets state if the tab actually needs to change — never calls
-  /// setState unconditionally from build().
-  void _fallBackToAllIfTabInvalid(IntegratedChatProvider provider) {
-    final stillValid =
-        (_activeTab == _InboxTab.unread && provider.hasUnreadConversations) ||
-        (_activeTab == _InboxTab.favorites &&
-            provider.hasFavoriteConversations) ||
-        _activeTab == _InboxTab.all;
-    if (stillValid) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) setState(() => _activeTab = _InboxTab.all);
-    });
-  }
-
-  /// Plain underline-style tab: bold heading-colored text with a short red
-  /// bar beneath it when selected, muted regular-weight text with no bar
-  /// otherwise — matches the house tab look used elsewhere in the app
-  /// rather than a filled/pill chip.
-  Widget _tabItem(String label, _InboxTab tab, AppColors colors) {
-    final selected = _activeTab == tab;
-    return Padding(
-      padding: const EdgeInsets.only(right: 24),
-      child: InkWell(
-        onTap: () => setState(() => _activeTab = tab),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            customText(
-              title: label,
-              fontSize: 14,
-              fontWeight: selected ? FontWeight.bold : FontWeight.normal,
-              color: selected ? colors.headingColor : colors.subTitleColor,
-            ),
-            const SizedBox(height: 6),
-            Container(
-              height: 2,
-              width: 26,
-              color: selected ? const Color(0xFFE53935) : Colors.transparent,
-            ),
-          ],
-        ),
-      ),
     );
   }
 
@@ -332,14 +409,21 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen> {
     final provider = context.watch<IntegratedChatProvider>();
 
     final currentUserId = provider.currentUserId ?? 0;
-    List<ChatConversation> visible = _query.trim().isEmpty
+    final searchFiltered = _query.trim().isEmpty
         ? provider.conversations
         : provider.searchConversations(_query, currentUserId: currentUserId);
-    if (_activeTab == _InboxTab.unread) {
-      visible = visible.where((c) => c.unreadCount > 0).toList();
-    } else if (_activeTab == _InboxTab.favorites) {
-      visible = visible.where((c) => c.favorite).toList();
-    }
+
+    final tabKeys = <_InboxTab>[
+      _InboxTab.all,
+      if (provider.hasUnreadConversations) _InboxTab.unread,
+      if (provider.hasFavoriteConversations) _InboxTab.favorites,
+    ];
+    _syncTabController(tabKeys);
+
+    // The currently-active tab's filtered list — drives the AppBar/overflow
+    // menu's selection logic the same way regardless of whether the tab got
+    // there by a tap or a swipe.
+    final visible = _filterForTab(_activeTab, searchFiltered);
 
     return Scaffold(
       backgroundColor: colors.bgColor,
@@ -379,28 +463,57 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen> {
               ),
         actions: _isSelecting
             ? [
-                IconButton(
-                  tooltip: 'Pin',
-                  icon: Icon(
-                    Icons.push_pin_outlined,
-                    color: colors.headingColor,
+                if (_selectedIds.length == 1 &&
+                    _conversationById(provider, _selectedIds.first) != null)
+                  IconButton(
+                    tooltip:
+                        _conversationById(provider, _selectedIds.first)!.pinned
+                        ? 'Unpin'
+                        : 'Pin',
+                    icon: CustomNetworkImage(
+                      imageUrl:
+                          _conversationById(provider, _selectedIds.first)!.pinned
+                          ? CustomIconUrl.chatPinIcon
+                          : CustomIconUrl.chatUnpinIcon,
+                      defaultIcon: Icons.push_pin,
+                      height: 22,
+                      width: 22,
+                      color:
+                          _conversationById(provider, _selectedIds.first)!.pinned
+                          ? Constants.darkBlue
+                          : colors.headingColor,
+                    ),
+                    onPressed: () => _toggleSinglePin(
+                      _conversationById(provider, _selectedIds.first)!,
+                    ),
                   ),
-                  onPressed: _bulkPin,
-                ),
                 IconButton(
-                  tooltip: 'Add to favorites',
-                  icon: Icon(
-                    Icons.star_border_rounded,
-                    color: colors.headingColor,
+                  tooltip: _anySelectedFavorited(provider)
+                      ? 'Remove from favourites'
+                      : 'Add to favourites',
+                  icon: CustomNetworkImage(
+                    imageUrl: _anySelectedFavorited(provider)
+                        ? CustomIconUrl.chatFavouriteIcon
+                        : CustomIconUrl.chatUnfavouriteIcon,
+                    defaultIcon: Icons.favorite,
+                    height: 22,
+                    width: 22,
                   ),
-                  onPressed: _bulkFavorite,
+                  onPressed: _bulkFavoriteToggle,
                 ),
                 IconButton(
                   tooltip: 'Delete',
-                  icon: Icon(Icons.delete_outline, color: colors.headingColor),
+                  icon: CustomNetworkImage(
+                    imageUrl: CustomIconUrl.chatDeleteIcon,
+                    defaultIcon: Icons.delete_outline,
+                    height: 22,
+                    width: 22,
+                    color: colors.headingColor,
+                  ),
                   onPressed: _bulkDeleteConfirm,
                 ),
-                _overflowMenu(colors, provider, visible),
+                if (visible.length > 1)
+                  _overflowMenu(colors, provider, visible),
               ]
             : [
                 IconButton(
@@ -463,195 +576,52 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen> {
             );
           }
 
-          _fallBackToAllIfTabInvalid(provider);
-
           return Column(
             children: [
-              if (!_isSearching &&
-                  !_isSelecting &&
-                  (provider.hasUnreadConversations ||
-                      provider.hasFavoriteConversations))
-                Container(
-                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-                  decoration: BoxDecoration(
-                    border: Border(
-                      bottom: BorderSide(
-                        color:
-                            colors.bottomsheerCard1Color ??
-                            Colors.grey.shade300,
-                        width: 1,
-                      ),
-                    ),
+              if (!_isSearching && !_isSelecting && tabKeys.length > 1)
+                TabBar(
+                  controller: _tabController,
+                  isScrollable: true,
+                  tabAlignment: TabAlignment.start,
+                  dividerColor: Colors.transparent,
+                  indicatorSize: TabBarIndicatorSize.label,
+                  indicatorColor: const Color(0xFFE53935),
+                  indicatorWeight: 2,
+                  labelColor: colors.headingColor,
+                  unselectedLabelColor: colors.subTitleColor,
+                  splashFactory: NoSplash.splashFactory,
+                  labelStyle: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
                   ),
-                  child: Row(
-                    children: [
-                      _tabItem('All', _InboxTab.all, colors),
-                      if (provider.hasUnreadConversations)
-                        _tabItem('Unread', _InboxTab.unread, colors),
-                      if (provider.hasFavoriteConversations)
-                        _tabItem('Favorites', _InboxTab.favorites, colors),
-                    ],
+                  unselectedLabelStyle: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.normal,
                   ),
+                  tabs: tabKeys
+                      .map((tab) => Tab(text: _tabLabel(tab)))
+                      .toList(),
                 ),
               Expanded(
-                child: visible.isEmpty
-                    ? Center(
-                        child: customText(
-                          title: 'No conversations here',
-                          color: colors.subTitleColor,
-                        ),
+                child: _isSearching
+                    ? _conversationListView(
+                        visible,
+                        colors,
+                        provider,
+                        currentUserId,
                       )
-                    : RefreshIndicator(
-                        onRefresh: provider.loadConversations,
-                        child: ListView.separated(
-                          itemCount: visible.length,
-                          separatorBuilder: (context, index) =>
-                              SizedBox.shrink(),
-                          itemBuilder: (context, index) {
-                            final conversation = visible[index];
-                            final title = conversation.displayTitle(
-                              currentUserId,
-                            );
-                            final avatar = conversation.displayAvatar(
-                              currentUserId,
-                            );
-                            final selected = _selectedIds.contains(
-                              conversation.id,
-                            );
-
-                            return ListTile(
-                              dense: true,
-                              tileColor: selected
-                                  ? colors.selectedNavTabColor?.withValues(
-                                      alpha: 0.12,
-                                    )
-                                  : null,
-                              onLongPress: () =>
-                                  _toggleSelection(conversation.id),
-                              leading: selected
-                                  ? CircleAvatar(
-                                      backgroundColor:
-                                          colors.selectedNavTabColor,
-                                      child: const Icon(
-                                        Icons.check,
-                                        color: Colors.white,
-                                      ),
-                                    )
-                                  : CircleAvatar(
-                                      backgroundColor: colors.chatIconColor
-                                          ?.withValues(alpha: 0.15),
-                                      backgroundImage:
-                                          (avatar != null && avatar.isNotEmpty)
-                                          ? NetworkImage(avatar)
-                                          : null,
-                                      child: (avatar == null || avatar.isEmpty)
-                                          ? customText(
-                                              title: title.isNotEmpty
-                                                  ? title[0].toUpperCase()
-                                                  : '?',
-                                              color: colors.chatIconColor,
-                                              fontWeight: FontWeight.bold,
-                                            )
-                                          : null,
-                                    ),
-                              title: Row(
-                                children: [
-                                  if (conversation.pinned) ...[
-                                    Icon(
-                                      Icons.push_pin,
-                                      size: 13,
-                                      color: colors.subTitleColor,
-                                    ),
-                                    const SizedBox(width: 4),
-                                  ],
-                                  Expanded(
-                                    child: customText(
-                                      title: title,
-                                      fontWeight: FontWeight.w600,
-                                      color: colors.headingColor,
-                                      maxlines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                  if (conversation.favorite) ...[
-                                    const SizedBox(width: 4),
-                                    const Icon(
-                                      Icons.star,
-                                      size: 14,
-                                      color: Color(0xFFF5A623),
-                                    ),
-                                  ],
-                                ],
+                    : TabBarView(
+                        controller: _tabController,
+                        children: tabKeys
+                            .map(
+                              (tab) => _conversationListView(
+                                _filterForTab(tab, searchFiltered),
+                                colors,
+                                provider,
+                                currentUserId,
                               ),
-                              subtitle: provider.isOtherPartyTyping(conversation.id)
-                                  ? customText(
-                                      title: 'typing...',
-                                      color: const Color(0xFF25D366),
-                                      fontWeight: FontWeight.w600,
-                                      maxlines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    )
-                                  : customText(
-                                      title: _previewLabel(conversation),
-                                      color: colors.subTitleColor,
-                                      maxlines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                              trailing: Column(
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  customText(
-                                    title: _timeLabel(
-                                      conversation.lastMessageAt,
-                                    ),
-                                    fontSize: 11,
-                                    color: colors.subTitleColor,
-                                  ),
-                                  const SizedBox(height: 6),
-                                  if (conversation.unreadCount > 0)
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 7,
-                                        vertical: 2,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: colors.chatIconColor,
-                                        borderRadius: BorderRadius.circular(10),
-                                      ),
-                                      child: customText(
-                                        title: '${conversation.unreadCount}',
-                                        fontSize: 11,
-                                        color: Colors.white,
-                                      ),
-                                    ),
-                                ],
-                              ),
-                              onTap: () {
-                                if (_isSelecting) {
-                                  _toggleSelection(conversation.id);
-                                  return;
-                                }
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (_) => IntegratedChatDetailScreen(
-                                      conversationId: conversation.id,
-                                      title: title,
-                                      avatarUrl: avatar,
-                                      receiverId:
-                                          conversation
-                                              .otherParticipant(currentUserId)
-                                              ?.userId ??
-                                          0,
-                                      jobId: conversation.jobId,
-                                    ),
-                                  ),
-                                );
-                              },
-                            );
-                          },
-                        ),
+                            )
+                            .toList(),
                       ),
               ),
             ],
@@ -659,5 +629,191 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen> {
         },
       ),
     );
+  }
+
+  Widget _conversationListView(
+    List<ChatConversation> visible,
+    AppColors colors,
+    IntegratedChatProvider provider,
+    int currentUserId,
+  ) {
+    return visible.isEmpty
+        ? Center(
+            child: customText(
+              title: 'No conversations here',
+              color: colors.subTitleColor,
+            ),
+          )
+        : RefreshIndicator(
+            onRefresh: provider.loadConversations,
+            child: ListView.separated(
+              itemCount: visible.length,
+              separatorBuilder: (context, index) => SizedBox.shrink(),
+              itemBuilder: (context, index) {
+                final conversation = visible[index];
+                final title = conversation.displayTitle(currentUserId);
+                final avatar = conversation.displayAvatar(currentUserId);
+                final selected = _selectedIds.contains(conversation.id);
+
+                return ListTile(
+                  dense: true,
+                  tileColor: selected
+                      ? colors.selectedNavTabColor?.withValues(alpha: 0.12)
+                      : null,
+                  onLongPress: () => _toggleSelection(conversation.id),
+                  leading: selected
+                      ? CircleAvatar(
+                          backgroundColor: colors.selectedNavTabColor,
+                          child: const Icon(Icons.check, color: Colors.white),
+                        )
+                      : CircleAvatar(
+                          backgroundColor: chatAvatarColorFor(
+                            conversation.id,
+                          ).withValues(alpha: 0.18),
+                          backgroundImage: (avatar != null && avatar.isNotEmpty)
+                              ? NetworkImage(avatar)
+                              : null,
+                          child: (avatar == null || avatar.isEmpty)
+                              ? customText(
+                                  title: title.isNotEmpty
+                                      ? title[0].toUpperCase()
+                                      : '?',
+                                  color: chatAvatarColorFor(conversation.id),
+                                  fontWeight: FontWeight.bold,
+                                )
+                              : null,
+                        ),
+                  title: Row(
+                    children: [
+                      Expanded(
+                        child: customText(
+                          title: title,
+                          fontWeight: FontWeight.w600,
+                          color: colors.headingColor,
+                          maxlines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      /* if (conversation.favorite) ...[  // favorite icone commented becuase its hae a seperate tab for indicator.
+                        const SizedBox(width: 4),
+                        const Icon(
+                          Icons.favorite,
+                          size: 14,
+                          color: Color(0xFFF5A623),
+                        ),
+                      ], */
+                    ],
+                  ),
+                  subtitle: provider.isOtherPartyTyping(conversation.id)
+                      ? customText(
+                          title: 'typing...',
+                          color: const Color(0xFF25D366),
+                          fontWeight: FontWeight.w600,
+                          maxlines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        )
+                      : (conversation.lastReactionPreview != null &&
+                            conversation.lastReactionPreview!.isNotEmpty)
+                      ? customText(
+                          title: conversation.lastReactionPreview!,
+                          color: colors.subTitleColor,
+                          maxlines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        )
+                      : Row(
+                          children: [
+                            if (conversation.lastMessageSenderId ==
+                                    currentUserId &&
+                                _previewStatusIcon(
+                                      conversation.lastMessageStatus,
+                                      colors,
+                                    ) !=
+                                    null) ...[
+                              _previewStatusIcon(
+                                conversation.lastMessageStatus,
+                                colors,
+                              )!,
+                              const SizedBox(width: 4),
+                            ],
+                            Expanded(
+                              child: customText(
+                                title: _previewLabel(conversation),
+                                color: colors.subTitleColor,
+                                maxlines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ),
+                  trailing: Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      customText(
+                        title: _timeLabel(conversation.lastMessageAt),
+                        fontSize: 11,
+                        color: colors.subTitleColor,
+                      ),
+                      const SizedBox(height: 6),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (conversation.pinned) ...[
+                            const CustomNetworkImage(
+                              imageUrl: CustomIconUrl.chatPinIcon,
+                              defaultIcon: Icons.push_pin,
+                              height: 13,
+                              width: 13,
+                              color: Constants.darkBlue,
+                            ),
+                            if (conversation.unreadCount > 0)
+                              const SizedBox(width: 4),
+                          ],
+                          if (conversation.unreadCount > 0)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: colors.chatAccentColor,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: customText(
+                                title: '${conversation.unreadCount}',
+                                fontSize: 11,
+                                color: Colors.white,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  onTap: () {
+                    if (_isSelecting) {
+                      _toggleSelection(conversation.id);
+                      return;
+                    }
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => IntegratedChatDetailScreen(
+                          conversationId: conversation.id,
+                          title: title,
+                          avatarUrl: avatar,
+                          receiverId:
+                              conversation
+                                  .otherParticipant(currentUserId)
+                                  ?.userId ??
+                              0,
+                          jobId: conversation.jobId,
+                        ),
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
+          );
   }
 }

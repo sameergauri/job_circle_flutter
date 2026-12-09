@@ -1,3 +1,5 @@
+// ignore_for_file: use_null_aware_elements
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -8,12 +10,31 @@ import 'package:job_circle/src/model/integrated_chat/chat_conversation_model.dar
 import 'package:job_circle/src/model/integrated_chat/chat_enums.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_media_upload_model.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_message_model.dart';
+import 'package:job_circle/src/model/integrated_chat/chat_message_reaction_model.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_presence_model.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_request_model.dart';
+import 'package:job_circle/src/model/integrated_chat/chat_starred_message_model.dart';
+import 'package:job_circle/src/model/integrated_chat/quick_reply_model.dart';
 import 'package:job_circle/src/services/auth/token_refresh_service.dart';
 import 'package:job_circle/src/utils/shared_preference/shared_preference.dart';
 
 const _kRestTimeout = Duration(seconds: 30);
+
+/// 2 MB, exactly as the backend enforces it (`2,097,152` bytes).
+const _kMaxDocumentBytes = 2 * 1024 * 1024;
+
+/// Extensions the 2 MB cap applies to — images/video/audio/APK stay up to
+/// the server's general 100 MB limit.
+const _kSizeLimitedDocumentExtensions = {
+  'pdf',
+  'doc',
+  'docx',
+  'xls',
+  'xlsx',
+  'csv',
+  'txt',
+  'zip',
+};
 
 /// Thrown by [IntegratedChatApiService.setPin] when the backend rejects a
 /// pin with `CHAT_PIN_LIMIT_EXCEEDED` (or the client-side pre-check in
@@ -23,12 +44,73 @@ class ChatPinLimitExceededException implements Exception {
   String toString() => 'You can pin up to 3 chats only';
 }
 
+/// Thrown by [IntegratedChatApiService.createQuickReply] when the backend
+/// rejects a save with `CHAT_QUICK_REPLY_LIMIT_EXCEEDED` (max 100 per user).
+class ChatQuickReplyLimitExceededException implements Exception {
+  @override
+  String toString() => 'You can save up to 100 quick replies only';
+}
+
 /// Thrown by [IntegratedChatApiService.withdrawChatRequest] on a 409
 /// (`CHAT_REQUEST_ALREADY_ANSWERED`) — the other side already
 /// accepted/declined the request before the withdraw reached the backend.
 class ChatRequestAlreadyAnsweredException implements Exception {
   @override
   String toString() => 'This request has already been responded to';
+}
+
+/// Thrown by [IntegratedChatApiService.pinMessage] when the backend rejects
+/// a pin with `CHAT_MESSAGE_PIN_LIMIT_EXCEEDED` (max 4 pinned messages per
+/// conversation, shared across all participants) and the caller didn't
+/// already pass `replaceOldestIfFull: true`.
+class ChatMessagePinLimitExceededException implements Exception {
+  @override
+  String toString() => 'You can pin up to 4 messages only';
+}
+
+/// Thrown by [IntegratedChatApiService.uploadAttachment] when a document
+/// (pdf/doc/docx/xls/xlsx/csv/txt/zip) is over the 2 MB limit — checked
+/// client-side before the upload even starts, and also raised if the
+/// backend still rejects it with `CHAT_FILE_TOO_LARGE` / 400.
+class ChatFileTooLargeException implements Exception {
+  final int maxBytes;
+  final int actualBytes;
+
+  ChatFileTooLargeException({required this.maxBytes, required this.actualBytes});
+
+  @override
+  String toString() =>
+      'File is too large. Maximum allowed size is ${(maxBytes / (1024 * 1024)).toStringAsFixed(0)} MB';
+}
+
+/// Result of `POST /api/v1/chat/messages/star`.
+class StarMessagesResult {
+  final List<int> messageIds;
+  final bool starred;
+  final int changedCount;
+  final DateTime starredAt;
+
+  const StarMessagesResult({
+    required this.messageIds,
+    required this.starred,
+    required this.changedCount,
+    required this.starredAt,
+  });
+}
+
+/// Result of `GET /api/v1/chat/conversations/{conversationId}/messages/pinned`.
+class PinnedMessagesResult {
+  final int conversationId;
+  final int pinnedCount;
+  final int maxPinned;
+  final List<ChatMessage> messages;
+
+  const PinnedMessagesResult({
+    required this.conversationId,
+    required this.pinnedCount,
+    required this.maxPinned,
+    required this.messages,
+  });
 }
 
 /// Result of `DELETE /api/v1/chat/conversations/{conversationId}` — a
@@ -46,12 +128,47 @@ class ChatConversationClearResult {
   });
 }
 
+/// Result of `POST /api/v1/chat/conversations/{conversationId}/clear` —
+/// "Clear Chat": wipes this conversation's messages (both sides, in real
+/// time via `CONVERSATION_CLEARED`) while the conversation itself stays in
+/// the inbox. Not the same as [ChatConversationClearResult] above, which is
+/// "Delete Chat" (a per-user inbox hide, no messages touched).
+class ChatClearResult {
+  final int conversationId;
+  final bool cleared;
+  final DateTime clearedAt;
+  final int unreadCount;
+
+  /// Partial — the backend's `conversation` echo only carries a handful of
+  /// fields (see the contract), not a full `ChatConversation`. Only
+  /// `favorite`/`pinned` are actually read from it; everything else about
+  /// the conversation already loaded locally is left alone.
+  final Map<String, dynamic>? conversation;
+
+  const ChatClearResult({
+    required this.conversationId,
+    required this.cleared,
+    required this.clearedAt,
+    required this.unreadCount,
+    this.conversation,
+  });
+}
+
 /// Pure REST transport for the integrated chat feature — no ChangeNotifier,
 /// no BuildContext. Unlike the rest of this app's services, this backend
 /// requires an explicit `Authorization: Bearer <token>` header on every
 /// call (REST and STOMP both) — it is never added automatically, so every
 /// request here goes through [_authHeaders].
 class IntegratedChatApiService {
+  /// 2 MB — the exact document size cap, exposed so callers can pre-check
+  /// a picked file before ever starting the upload.
+  static const int maxDocumentBytes = _kMaxDocumentBytes;
+
+  /// Whether [extension] (no leading dot) is one of the document types the
+  /// 2 MB cap applies to (images/video/audio/APK are unaffected).
+  static bool isSizeLimitedDocumentExtension(String extension) =>
+      _kSizeLimitedDocumentExtensions.contains(extension.toLowerCase());
+
   /// Builds the auth header every request needs. Reads the token fresh each
   /// call (not cached) since it can be refreshed after a re-login.
   static Map<String, String> _authHeaders({Map<String, String>? extra}) {
@@ -289,6 +406,13 @@ class IntegratedChatApiService {
     void Function(int sent, int total)? onProgress,
   }) async {
     final total = await file.length();
+
+    final extension = file.path.split('.').last.toLowerCase();
+    if (_kSizeLimitedDocumentExtensions.contains(extension) &&
+        total > _kMaxDocumentBytes) {
+      throw ChatFileTooLargeException(maxBytes: _kMaxDocumentBytes, actualBytes: total);
+    }
+
     onProgress?.call(0, total);
 
     // Must be the conversation-scoped upload endpoint, NOT a generic one —
@@ -326,6 +450,10 @@ class IntegratedChatApiService {
           (decoded['resultData'] ?? decoded['data'] ?? decoded)
               as Map<String, dynamic>;
       return ChatMediaUpload.fromJson(data, messageType);
+    }
+    if (response.statusCode == 400 &&
+        response.body.contains('CHAT_FILE_TOO_LARGE')) {
+      throw ChatFileTooLargeException(maxBytes: _kMaxDocumentBytes, actualBytes: total);
     }
     throw Exception(
       'Failed to upload attachment. Status: ${response.statusCode}, Body: ${response.body}',
@@ -553,6 +681,64 @@ class IntegratedChatApiService {
     );
   }
 
+  /// `POST /api/v1/chat/messages/{messageId}/reactions` with
+  /// `{"emoji": emoji}` — the single react/toggle/update endpoint: no prior
+  /// reaction -> `ADDED`, a different emoji -> `UPDATED`, the same emoji
+  /// again -> `REMOVED`. Callers never need to pre-decide which of those
+  /// this call is — just always POST the tapped emoji.
+  static Future<MessageReactionEvent> reactToMessage({
+    required int messageId,
+    required String emoji,
+  }) async {
+    final uri = Uri.parse(
+      '${GlobalConstants.integratedChatMessageUrl}$messageId/reactions',
+    );
+    final response = await _sendWithRefresh(
+      () => http
+          .post(
+            uri,
+            headers: _authHeaders(
+              extra: {'Content-Type': 'application/json', 'Accept': '*/*'},
+            ),
+            body: jsonEncode({'emoji': emoji}),
+          )
+          .timeout(_kRestTimeout),
+    );
+    if (response.statusCode == 200) {
+      final decoded = _unwrap(response);
+      final data = (decoded['resultData'] ?? decoded['data'] ?? decoded)
+          as Map<String, dynamic>;
+      return MessageReactionEvent.fromJson(data);
+    }
+    throw Exception(
+      'Failed to react to message. Status: ${response.statusCode}, Body: ${response.body}',
+    );
+  }
+
+  /// `DELETE /api/v1/chat/messages/{messageId}/reactions` — idempotent when
+  /// there's no reaction to remove (`changed: false`, no event raised).
+  static Future<MessageReactionEvent> removeMessageReaction(
+    int messageId,
+  ) async {
+    final uri = Uri.parse(
+      '${GlobalConstants.integratedChatMessageUrl}$messageId/reactions',
+    );
+    final response = await _sendWithRefresh(
+      () => http
+          .delete(uri, headers: _authHeaders(extra: {'Accept': '*/*'}))
+          .timeout(_kRestTimeout),
+    );
+    if (response.statusCode == 200) {
+      final decoded = _unwrap(response);
+      final data = (decoded['resultData'] ?? decoded['data'] ?? decoded)
+          as Map<String, dynamic>;
+      return MessageReactionEvent.fromJson(data);
+    }
+    throw Exception(
+      'Failed to remove reaction. Status: ${response.statusCode}, Body: ${response.body}',
+    );
+  }
+
   /// `DELETE /api/v1/chat/conversations/{conversationId}` — clears the
   /// conversation from this user's inbox only.
   static Future<ChatConversationClearResult> deleteConversation(
@@ -582,6 +768,48 @@ class IntegratedChatApiService {
     }
     throw Exception(
       'Failed to delete conversation. Status: ${response.statusCode}, Body: ${response.body}',
+    );
+  }
+
+  /// `POST /api/v1/chat/conversations/{conversationId}/clear` — "Clear
+  /// Chat": wipes this conversation's messages for both participants
+  /// (unlike [deleteConversation], which only hides it from this user's
+  /// inbox). No request body.
+  static Future<ChatClearResult> clearChat(int conversationId) async {
+    final uri = Uri.parse(
+      '${GlobalConstants.integratedChatConversationUrl}$conversationId/clear',
+    );
+    final response = await _sendWithRefresh(
+      () => http
+          .post(
+            uri,
+            headers: _authHeaders(
+              extra: {'Content-Type': 'application/json', 'Accept': '*/*'},
+            ),
+          )
+          .timeout(_kRestTimeout),
+    );
+    if (response.statusCode == 200) {
+      final decoded = _unwrap(response);
+      final data =
+          (decoded['resultData'] ?? decoded['data'] ?? decoded)
+              as Map<String, dynamic>;
+      return ChatClearResult(
+        conversationId: data['conversationId'] is int
+            ? data['conversationId'] as int
+            : conversationId,
+        cleared: data['cleared'] == true,
+        clearedAt:
+            DateTime.tryParse(data['clearedAt']?.toString() ?? '') ??
+            DateTime.now(),
+        unreadCount: data['unreadCount'] is int ? data['unreadCount'] as int : 0,
+        conversation: data['conversation'] is Map<String, dynamic>
+            ? data['conversation'] as Map<String, dynamic>
+            : null,
+      );
+    }
+    throw Exception(
+      'Failed to clear chat. Status: ${response.statusCode}, Body: ${response.body}',
     );
   }
 
@@ -638,6 +866,308 @@ class IntegratedChatApiService {
     }
     throw Exception(
       'Failed to update pin. Status: ${response.statusCode}, Body: ${response.body}',
+    );
+  }
+
+  /// `POST /api/v1/chat/messages/star` — stars or unstars 1-100 messages
+  /// at once.
+  static Future<StarMessagesResult> starMessages({
+    required List<int> messageIds,
+    required bool starred,
+  }) async {
+    final response = await _sendWithRefresh(
+      () => http
+          .post(
+            Uri.parse(GlobalConstants.integratedChatStarMessagesUrl),
+            headers: _authHeaders(
+              extra: {'Content-Type': 'application/json', 'Accept': '*/*'},
+            ),
+            body: jsonEncode({'messageIds': messageIds, 'starred': starred}),
+          )
+          .timeout(_kRestTimeout),
+    );
+    if (response.statusCode == 200) {
+      final decoded = _unwrap(response);
+      final data =
+          (decoded['resultData'] ?? decoded['data'] ?? decoded)
+              as Map<String, dynamic>;
+      final ids = (data['messageIds'] is List ? data['messageIds'] as List : [])
+          .map((e) => e is int ? e : int.tryParse(e.toString()) ?? 0)
+          .toList();
+      return StarMessagesResult(
+        messageIds: ids,
+        starred: data['starred'] == true,
+        changedCount: data['changedCount'] is int
+            ? data['changedCount'] as int
+            : ids.length,
+        starredAt:
+            DateTime.tryParse(data['starredAt']?.toString() ?? '') ??
+            DateTime.now(),
+      );
+    }
+    throw Exception(
+      'Failed to update starred messages. Status: ${response.statusCode}, Body: ${response.body}',
+    );
+  }
+
+  /// `GET /api/v1/chat/messages/starred` — ordered by `starredAt DESC`.
+  static Future<List<StarredMessageItem>> getStarredMessages({
+    int page = 0,
+    int size = 30,
+    String? query,
+    int? conversationId,
+  }) async {
+    final uri = Uri.parse(GlobalConstants.integratedChatStarredMessagesUrl)
+        .replace(
+          queryParameters: {
+            'page': page.toString(),
+            'size': size.toString(),
+            if (query != null && query.trim().isNotEmpty) 'q': query.trim(),
+            if (conversationId != null)
+              'conversationId': conversationId.toString(),
+          },
+        );
+    final response = await _sendWithRefresh(
+      () => http
+          .get(uri, headers: _authHeaders(extra: {'Accept': '*/*'}))
+          .timeout(_kRestTimeout),
+    );
+    if (response.statusCode == 200) {
+      final decoded = _unwrap(response);
+      final list = _extractList(decoded['resultData'] ?? decoded['data']);
+      return list
+          .map((e) => StarredMessageItem.fromJson(e as Map<String, dynamic>))
+          .toList();
+    }
+    throw Exception(
+      'Failed to load starred messages. Status: ${response.statusCode}, Body: ${response.body}',
+    );
+  }
+
+  /// `DELETE /api/v1/chat/messages/starred` (+ `?conversationId=`) — unstars
+  /// every starred message, or only those in one conversation. Returns the
+  /// number of messages that were cleared.
+  static Future<int> unstarAllMessages({int? conversationId}) async {
+    final uri = Uri.parse(GlobalConstants.integratedChatStarredMessagesUrl)
+        .replace(
+          queryParameters: conversationId != null
+              ? {'conversationId': conversationId.toString()}
+              : null,
+        );
+    final response = await _sendWithRefresh(
+      () => http
+          .delete(uri, headers: _authHeaders(extra: {'Accept': '*/*'}))
+          .timeout(_kRestTimeout),
+    );
+    if (response.statusCode == 200) {
+      final decoded = _unwrap(response);
+      final data =
+          (decoded['resultData'] ?? decoded['data'] ?? decoded)
+              as Map<String, dynamic>;
+      return data['clearedCount'] is int ? data['clearedCount'] as int : 0;
+    }
+    throw Exception(
+      'Failed to unstar all messages. Status: ${response.statusCode}, Body: ${response.body}',
+    );
+  }
+
+  /// `POST /api/v1/chat/messages/{messageId}/pin`. Re-pinning an
+  /// already-pinned message restarts it with the new [duration] without
+  /// consuming an extra slot. Throws [ChatMessagePinLimitExceededException]
+  /// on `409 CHAT_MESSAGE_PIN_LIMIT_EXCEEDED` when [replaceOldestIfFull] is
+  /// false and the conversation already has 4 active pins.
+  static Future<ChatMessage> pinMessage({
+    required int messageId,
+    PinDuration duration = PinDuration.always,
+    bool replaceOldestIfFull = false,
+  }) async {
+    final uri = Uri.parse(
+      '${GlobalConstants.integratedChatMessageUrl}$messageId/pin',
+    );
+    final response = await _sendWithRefresh(
+      () => http
+          .post(
+            uri,
+            headers: _authHeaders(
+              extra: {'Content-Type': 'application/json', 'Accept': '*/*'},
+            ),
+            body: jsonEncode({
+              'pinned': true,
+              'duration': duration.apiValue,
+              'replaceOldestIfFull': replaceOldestIfFull,
+            }),
+          )
+          .timeout(_kRestTimeout),
+    );
+    if (response.statusCode == 200) {
+      final decoded = _unwrap(response);
+      final data = decoded['resultData'] ?? decoded['data'] ?? decoded;
+      return ChatMessage.fromJson(data as Map<String, dynamic>);
+    }
+    if (response.statusCode == 409 &&
+        response.body.contains('CHAT_MESSAGE_PIN_LIMIT_EXCEEDED')) {
+      throw ChatMessagePinLimitExceededException();
+    }
+    throw Exception(
+      'Failed to pin message. Status: ${response.statusCode}, Body: ${response.body}',
+    );
+  }
+
+  /// `DELETE /api/v1/chat/messages/{messageId}/pin`.
+  static Future<ChatMessage> unpinMessage({required int messageId}) async {
+    final uri = Uri.parse(
+      '${GlobalConstants.integratedChatMessageUrl}$messageId/pin',
+    );
+    final response = await _sendWithRefresh(
+      () => http
+          .delete(uri, headers: _authHeaders(extra: {'Accept': '*/*'}))
+          .timeout(_kRestTimeout),
+    );
+    if (response.statusCode == 200) {
+      final decoded = _unwrap(response);
+      final data = decoded['resultData'] ?? decoded['data'] ?? decoded;
+      return ChatMessage.fromJson(data as Map<String, dynamic>);
+    }
+    throw Exception(
+      'Failed to unpin message. Status: ${response.statusCode}, Body: ${response.body}',
+    );
+  }
+
+  /// `GET /api/v1/chat/conversations/{conversationId}/messages/pinned` —
+  /// `messages` omits ones deleted for me or cleared; `pinnedCount` counts
+  /// every active pin regardless of that.
+  static Future<PinnedMessagesResult> getPinnedMessages(
+    int conversationId,
+  ) async {
+    final uri = Uri.parse(
+      '${GlobalConstants.integratedChatConversationUrl}$conversationId/messages/pinned',
+    );
+    final response = await _sendWithRefresh(
+      () => http
+          .get(uri, headers: _authHeaders(extra: {'Accept': '*/*'}))
+          .timeout(_kRestTimeout),
+    );
+    if (response.statusCode == 200) {
+      final decoded = _unwrap(response);
+      final data =
+          (decoded['resultData'] ?? decoded['data'] ?? decoded)
+              as Map<String, dynamic>;
+      final list = _extractList(data['messages']);
+      return PinnedMessagesResult(
+        conversationId: data['conversationId'] is int
+            ? data['conversationId'] as int
+            : conversationId,
+        pinnedCount: data['pinnedCount'] is int ? data['pinnedCount'] as int : 0,
+        maxPinned: data['maxPinned'] is int ? data['maxPinned'] as int : 4,
+        messages: list
+            .map((e) => ChatMessage.fromJson(e as Map<String, dynamic>))
+            .toList(),
+      );
+    }
+    throw Exception(
+      'Failed to load pinned messages. Status: ${response.statusCode}, Body: ${response.body}',
+    );
+  }
+
+  /// `GET /api/v1/chat/quick-replies` (+ `?q=`) — ordered by `sortOrder ASC,
+  /// updatedAt DESC`, max 100 items, not paged.
+  static Future<List<QuickReplyModel>> getQuickReplies({String? query}) async {
+    final uri = Uri.parse(GlobalConstants.integratedChatQuickRepliesUrl).replace(
+      queryParameters: query != null && query.trim().isNotEmpty
+          ? {'q': query.trim()}
+          : null,
+    );
+    final response = await _sendWithRefresh(
+      () => http
+          .get(uri, headers: _authHeaders(extra: {'Accept': '*/*'}))
+          .timeout(_kRestTimeout),
+    );
+    if (response.statusCode == 200) {
+      final decoded = _unwrap(response);
+      final list = _extractList(decoded['resultData'] ?? decoded['data']);
+      return list
+          .map((e) => QuickReplyModel.fromJson(e as Map<String, dynamic>))
+          .toList();
+    }
+    throw Exception(
+      'Failed to load quick replies. Status: ${response.statusCode}, Body: ${response.body}',
+    );
+  }
+
+  /// `POST /api/v1/chat/quick-replies`. Throws
+  /// [ChatQuickReplyLimitExceededException] on `CHAT_QUICK_REPLY_LIMIT_EXCEEDED`.
+  static Future<QuickReplyModel> createQuickReply({
+    required String title,
+    required String replyText,
+    int sortOrder = 0,
+  }) async {
+    final response = await _sendWithRefresh(
+      () => http
+          .post(
+            Uri.parse(GlobalConstants.integratedChatQuickRepliesUrl),
+            headers: _authHeaders(
+              extra: {'Content-Type': 'application/json', 'Accept': '*/*'},
+            ),
+            body: jsonEncode({
+              'title': title,
+              'replyText': replyText,
+              'sortOrder': sortOrder,
+            }),
+          )
+          .timeout(_kRestTimeout),
+    );
+    if (response.statusCode == 200 || response.statusCode == 201) {
+      final decoded = _unwrap(response);
+      final data = decoded['resultData'] ?? decoded['data'] ?? decoded;
+      return QuickReplyModel.fromJson(data as Map<String, dynamic>);
+    }
+    if (response.body.contains('CHAT_QUICK_REPLY_LIMIT_EXCEEDED')) {
+      throw ChatQuickReplyLimitExceededException();
+    }
+    throw Exception(
+      'Failed to save quick reply. Status: ${response.statusCode}, Body: ${response.body}',
+    );
+  }
+
+  /// `PATCH /api/v1/chat/quick-replies/{id}`.
+  static Future<QuickReplyModel> updateQuickReply({
+    required int id,
+    required String title,
+    required String replyText,
+  }) async {
+    final uri = Uri.parse('${GlobalConstants.integratedChatQuickReplyUrl}$id');
+    final response = await _sendWithRefresh(
+      () => http
+          .patch(
+            uri,
+            headers: _authHeaders(
+              extra: {'Content-Type': 'application/json', 'Accept': '*/*'},
+            ),
+            body: jsonEncode({'title': title, 'replyText': replyText}),
+          )
+          .timeout(_kRestTimeout),
+    );
+    if (response.statusCode == 200) {
+      final decoded = _unwrap(response);
+      final data = decoded['resultData'] ?? decoded['data'] ?? decoded;
+      return QuickReplyModel.fromJson(data as Map<String, dynamic>);
+    }
+    throw Exception(
+      'Failed to update quick reply. Status: ${response.statusCode}, Body: ${response.body}',
+    );
+  }
+
+  /// `DELETE /api/v1/chat/quick-replies/{id}`.
+  static Future<void> deleteQuickReply(int id) async {
+    final uri = Uri.parse('${GlobalConstants.integratedChatQuickReplyUrl}$id');
+    final response = await _sendWithRefresh(
+      () => http
+          .delete(uri, headers: _authHeaders(extra: {'Accept': '*/*'}))
+          .timeout(_kRestTimeout),
+    );
+    if (response.statusCode == 200 || response.statusCode == 204) return;
+    throw Exception(
+      'Failed to delete quick reply. Status: ${response.statusCode}, Body: ${response.body}',
     );
   }
 }

@@ -1,4 +1,6 @@
 import 'package:job_circle/src/model/integrated_chat/chat_enums.dart';
+import 'package:job_circle/src/model/integrated_chat/chat_message_metadata.dart';
+import 'package:job_circle/src/model/integrated_chat/chat_message_reaction_model.dart';
 
 /// The quoted-message preview carried on a reply (`replyTo` in
 /// `MessageResponseDTO`) — just enough to render the quote block inside a
@@ -73,6 +75,30 @@ class ChatMessage {
   final bool deletedForEveryone;
   final DateTime? deletedAt;
 
+  /// Set only when [messageType] is [MessageType.location]. Mutually
+  /// exclusive with [contactMetadata].
+  final LocationMetadata? locationMetadata;
+
+  /// Set only when [messageType] is [MessageType.contact]. Mutually
+  /// exclusive with [locationMetadata].
+  final ContactMetadata? contactMetadata;
+
+  final bool starred;
+  final DateTime? starredAt;
+
+  /// Message pin fields — shared across every participant of the
+  /// conversation (max 4 at once), separate from the per-user starred flag.
+  final bool pinned;
+  final DateTime? pinnedAt;
+  final DateTime? pinExpiresAt;
+  final PinDuration? pinDuration;
+  final int? pinnedByUserId;
+
+  /// Always `[]` when [deletedForEveryone] is true. `reactedByMe` on each
+  /// item is parsed as-sent but the provider always recomputes it from
+  /// `userIds.contains(currentUserId)` before this reaches the UI.
+  final List<MessageReactionSummary> reactions;
+
   ChatMessage({
     this.id,
     required this.clientMessageId,
@@ -95,15 +121,29 @@ class ChatMessage {
     this.deleted = false,
     this.deletedForEveryone = false,
     this.deletedAt,
+    this.locationMetadata,
+    this.contactMetadata,
+    this.starred = false,
+    this.starredAt,
+    this.pinned = false,
+    this.pinnedAt,
+    this.pinExpiresAt,
+    this.pinDuration,
+    this.pinnedByUserId,
+    this.reactions = const [],
   });
 
   factory ChatMessage.fromJson(Map<String, dynamic> json) {
+    final messageType = MessageType.fromApi(json['messageType']);
+    final metadata = json['metadata'] is Map<String, dynamic>
+        ? json['metadata'] as Map<String, dynamic>
+        : null;
     return ChatMessage(
       id: json['id'],
       clientMessageId: json['clientMessageId'] ?? '',
       conversationId: json['conversationId'] ?? 0,
       senderId: json['senderId'] ?? 0,
-      messageType: MessageType.fromApi(json['messageType']),
+      messageType: messageType,
       content: json['content'],
       mediaUrl: cleanNullableUrl(json['mediaUrl']),
       fileName: json['fileName'],
@@ -124,6 +164,29 @@ class ChatMessage {
       deleted: json['deleted'] == true,
       deletedForEveryone: json['deletedForEveryone'] == true,
       deletedAt: DateTime.tryParse(json['deletedAt']?.toString() ?? ''),
+      locationMetadata: metadata != null && messageType == MessageType.location
+          ? LocationMetadata.fromJson(metadata)
+          : null,
+      contactMetadata: metadata != null && messageType == MessageType.contact
+          ? ContactMetadata.fromJson(metadata)
+          : null,
+      starred: json['starred'] == true,
+      starredAt: DateTime.tryParse(json['starredAt']?.toString() ?? ''),
+      pinned: json['pinned'] == true,
+      pinnedAt: DateTime.tryParse(json['pinnedAt']?.toString() ?? ''),
+      pinExpiresAt: DateTime.tryParse(json['pinExpiresAt']?.toString() ?? ''),
+      pinDuration: json['pinDuration'] != null
+          ? PinDuration.fromApi(json['pinDuration']?.toString())
+          : null,
+      pinnedByUserId: json['pinnedByUserId'],
+      reactions: json['deletedForEveryone'] == true
+          ? const []
+          : (json['reactions'] as List? ?? [])
+                .map(
+                  (e) =>
+                      MessageReactionSummary.fromJson(e as Map<String, dynamic>),
+                )
+                .toList(),
     );
   }
 
@@ -149,6 +212,15 @@ class ChatMessage {
     'deleted': deleted,
     'deletedForEveryone': deletedForEveryone,
     'deletedAt': deletedAt?.toIso8601String(),
+    'metadata': locationMetadata?.toJson() ?? contactMetadata?.toJson(),
+    'starred': starred,
+    'starredAt': starredAt?.toIso8601String(),
+    'pinned': pinned,
+    'pinnedAt': pinnedAt?.toIso8601String(),
+    'pinExpiresAt': pinExpiresAt?.toIso8601String(),
+    'pinDuration': pinDuration?.apiValue,
+    'pinnedByUserId': pinnedByUserId,
+    'reactions': reactions.map((r) => r.toJson()).toList(),
   };
 
   /// Whichever rendering should show as "deleted" on screen — "for me" and
@@ -157,6 +229,16 @@ class ChatMessage {
   /// (handled by the provider removing it from the in-memory list instead
   /// of keeping it rendered as deleted).
   bool get isDeleted => deleted || deletedForEveryone;
+
+  /// Whether this pin should still show as active right now — a pin with
+  /// a past [pinExpiresAt] is hidden locally without waiting on a fresh
+  /// `MESSAGE_UNPINNED` event.
+  bool get isPinnedActive {
+    if (!pinned) return false;
+    final expiry = pinExpiresAt;
+    if (expiry == null) return true;
+    return DateTime.now().isBefore(expiry);
+  }
 
   /// What goes over `/app/chat.send`. The backend's ObjectMapper has
   /// FAIL_ON_UNKNOWN_PROPERTIES = true, so this must send ONLY the keys the
@@ -183,6 +265,10 @@ class ChatMessage {
       if (messageType == MessageType.audio || messageType == MessageType.video) {
         payload['durationSeconds'] = durationSeconds;
       }
+    } else if (messageType == MessageType.location) {
+      payload['metadata'] = locationMetadata?.toJson();
+    } else if (messageType == MessageType.contact) {
+      payload['metadata'] = contactMetadata?.toJson();
     }
     return payload;
   }
@@ -199,6 +285,15 @@ class ChatMessage {
     bool? deleted,
     bool? deletedForEveryone,
     DateTime? deletedAt,
+    bool? starred,
+    DateTime? starredAt,
+    bool? pinned,
+    DateTime? pinnedAt,
+    DateTime? pinExpiresAt,
+    PinDuration? pinDuration,
+    int? pinnedByUserId,
+    bool clearPin = false,
+    List<MessageReactionSummary>? reactions,
   }) {
     return ChatMessage(
       id: id ?? this.id,
@@ -222,6 +317,35 @@ class ChatMessage {
       deletedAt: deletedAt ?? this.deletedAt,
       status: status ?? this.status,
       createdAt: createdAt,
+      locationMetadata: locationMetadata,
+      contactMetadata: contactMetadata,
+      starred: starred ?? this.starred,
+      starredAt: starredAt ?? this.starredAt,
+      pinned: clearPin ? false : (pinned ?? this.pinned),
+      pinnedAt: clearPin ? null : (pinnedAt ?? this.pinnedAt),
+      pinExpiresAt: clearPin ? null : (pinExpiresAt ?? this.pinExpiresAt),
+      pinDuration: clearPin ? null : (pinDuration ?? this.pinDuration),
+      pinnedByUserId: clearPin ? null : (pinnedByUserId ?? this.pinnedByUserId),
+      reactions: reactions ?? this.reactions,
     );
+  }
+}
+
+/// Short preview text for the inbox list and reply-quote blocks. Assumes
+/// the caller has already checked [ChatMessage.isDeleted] — each call site
+/// renders its own "This message was deleted" string instead.
+extension ChatMessagePreview on ChatMessage {
+  String get previewText {
+    switch (messageType) {
+      case MessageType.location:
+        final place = locationMetadata?.placeName;
+        return '📍 ${(place != null && place.trim().isNotEmpty) ? place : 'Location'}';
+      case MessageType.contact:
+        return '👤 ${contactMetadata?.fullName ?? 'Contact'}';
+      case MessageType.text:
+        return content ?? '';
+      default:
+        return caption ?? fileName ?? messageType.apiValue;
+    }
   }
 }

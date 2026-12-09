@@ -10,8 +10,6 @@ import 'package:job_circle/src/screen/integrated_chat/integrated_chat_list_scree
 import 'package:job_circle/src/widgets/text/custom_text.dart';
 import 'package:provider/provider.dart';
 
-enum _RequestsTab { received, sent }
-
 /// Chat requests — "Received" (someone wants to chat with you: Accept
 /// opens the new conversation right away, Cancel just dismisses it) and
 /// "Sent" (requests you sent that are still pending: a trash icon
@@ -23,15 +21,17 @@ class ChatRequestsScreen extends StatefulWidget {
   State<ChatRequestsScreen> createState() => _ChatRequestsScreenState();
 }
 
-class _ChatRequestsScreenState extends State<ChatRequestsScreen> {
+class _ChatRequestsScreenState extends State<ChatRequestsScreen>
+    with SingleTickerProviderStateMixin {
   final Set<int> _busyRequestIds = {};
   final Set<String> _busyPhones = {};
   Timer? _refreshTimer;
-  _RequestsTab _activeTab = _RequestsTab.received;
+  late final TabController _tabController;
 
   @override
   void initState() {
     super.initState();
+    _tabController = TabController(length: 2, vsync: this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final provider = context.read<IntegratedChatProvider>();
       provider.loadIncomingRequests();
@@ -51,6 +51,7 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen> {
   @override
   void dispose() {
     _refreshTimer?.cancel();
+    _tabController.dispose();
     super.dispose();
   }
 
@@ -67,36 +68,6 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen> {
     } finally {
       if (mounted) setState(() => _busyPhones.remove(contact.normalizedPhone));
     }
-  }
-
-  /// Same underline-tab look used on [IntegratedChatListScreen] and the
-  /// New Chat screen — bold heading-colored text with a short red bar when
-  /// selected, muted regular-weight text with no bar otherwise.
-  Widget _tabItem(String label, _RequestsTab tab, AppColors colors) {
-    final selected = _activeTab == tab;
-    return Padding(
-      padding: const EdgeInsets.only(right: 24),
-      child: InkWell(
-        onTap: () => setState(() => _activeTab = tab),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            customText(
-              title: label,
-              fontSize: 14,
-              fontWeight: selected ? FontWeight.bold : FontWeight.normal,
-              color: selected ? colors.headingColor : colors.subTitleColor,
-            ),
-            const SizedBox(height: 6),
-            Container(
-              height: 2,
-              width: 26,
-              color: selected ? const Color(0xFFE53935) : Colors.transparent,
-            ),
-          ],
-        ),
-      ),
-    );
   }
 
   Widget _avatarInitial(String label, AppColors colors) => customText(
@@ -354,27 +325,35 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen> {
         builder: (context, provider, _) {
           return Column(
             children: [
-              Container(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-                decoration: BoxDecoration(
-                  border: Border(
-                    bottom: BorderSide(
-                      color: colors.bottomsheerCard1Color ?? Colors.grey.shade300,
-                      width: 1,
-                    ),
-                  ),
+              TabBar(
+                controller: _tabController,
+                isScrollable: true,
+                tabAlignment: TabAlignment.start,
+                dividerColor: Colors.transparent,
+                indicatorSize: TabBarIndicatorSize.label,
+                indicatorColor: const Color(0xFFE53935),
+                indicatorWeight: 2,
+                labelColor: colors.headingColor,
+                unselectedLabelColor: colors.subTitleColor,
+                labelStyle: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.bold,
                 ),
-                child: Row(
-                  children: [
-                    _tabItem('Received', _RequestsTab.received, colors),
-                    _tabItem('Sent', _RequestsTab.sent, colors),
-                  ],
+                splashFactory: NoSplash.splashFactory,
+                unselectedLabelStyle: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.normal,
                 ),
+                tabs: const [Tab(text: 'Received'), Tab(text: 'Sent')],
               ),
               Expanded(
-                child: _activeTab == _RequestsTab.received
-                    ? _buildReceivedList(provider, colors)
-                    : _buildSentList(provider, colors),
+                child: TabBarView(
+                  controller: _tabController,
+                  children: [
+                    _buildReceivedList(provider, colors),
+                    _buildSentList(provider, colors),
+                  ],
+                ),
               ),
             ],
           );
