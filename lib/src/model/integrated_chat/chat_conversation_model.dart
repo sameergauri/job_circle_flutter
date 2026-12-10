@@ -63,18 +63,14 @@ class ChatConversation {
       lastMessageType: json['lastMessageType'] != null
           ? MessageType.fromApi(json['lastMessageType'])
           : null,
-      lastMessageAt: json['lastMessageAt'] != null
-          ? DateTime.tryParse(json['lastMessageAt'].toString())
-          : null,
+      lastMessageAt: parseUtcTimestamp(json['lastMessageAt']),
       unreadCount: json['unreadCount'] ?? 0,
       participants: (json['participants'] as List? ?? [])
           .map((p) => ChatParticipant.fromJson(p as Map<String, dynamic>))
           .toList(),
       favorite: json['favorite'] == true,
       pinned: json['pinned'] == true,
-      pinnedAt: json['pinnedAt'] != null
-          ? DateTime.tryParse(json['pinnedAt'].toString())
-          : null,
+      pinnedAt: parseUtcTimestamp(json['pinnedAt']),
       lastMessageId: json['lastMessageId'],
       lastMessageSenderId: json['lastMessageSenderId'],
       lastMessageStatus: json['lastMessageStatus'] != null

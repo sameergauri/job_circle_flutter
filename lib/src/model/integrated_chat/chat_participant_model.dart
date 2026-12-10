@@ -37,7 +37,7 @@ class ChatParticipant {
       unreadCount: json['unreadCount'] ?? 0,
       lastReadMessageId: json['lastReadMessageId'],
       online: json['online'] is bool ? json['online'] as bool : null,
-      lastSeenAt: DateTime.tryParse(json['lastSeenAt']?.toString() ?? ''),
+      lastSeenAt: parseUtcTimestamp(json['lastSeenAt']),
     );
   }
 

@@ -761,9 +761,7 @@ class IntegratedChatApiService {
         conversationId: data['conversationId'] is int
             ? data['conversationId'] as int
             : conversationId,
-        clearedAt:
-            DateTime.tryParse(data['clearedAt']?.toString() ?? '') ??
-            DateTime.now(),
+        clearedAt: parseUtcTimestamp(data['clearedAt']) ?? DateTime.now(),
       );
     }
     throw Exception(
@@ -799,9 +797,7 @@ class IntegratedChatApiService {
             ? data['conversationId'] as int
             : conversationId,
         cleared: data['cleared'] == true,
-        clearedAt:
-            DateTime.tryParse(data['clearedAt']?.toString() ?? '') ??
-            DateTime.now(),
+        clearedAt: parseUtcTimestamp(data['clearedAt']) ?? DateTime.now(),
         unreadCount: data['unreadCount'] is int ? data['unreadCount'] as int : 0,
         conversation: data['conversation'] is Map<String, dynamic>
             ? data['conversation'] as Map<String, dynamic>
@@ -900,9 +896,7 @@ class IntegratedChatApiService {
         changedCount: data['changedCount'] is int
             ? data['changedCount'] as int
             : ids.length,
-        starredAt:
-            DateTime.tryParse(data['starredAt']?.toString() ?? '') ??
-            DateTime.now(),
+        starredAt: parseUtcTimestamp(data['starredAt']) ?? DateTime.now(),
       );
     }
     throw Exception(

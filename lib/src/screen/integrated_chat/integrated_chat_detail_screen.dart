@@ -7,6 +7,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:job_circle/custom_icon_url.dart';
 import 'package:job_circle/src/constants/colors.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_enums.dart';
@@ -35,9 +36,12 @@ final RegExp _urlPattern = RegExp(
   r'((?:https?:\/\/|www\.)[^\s]+)',
   caseSensitive: false,
 );
+final RegExp _emailPattern = RegExp(
+  r'[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}',
+);
 final RegExp _phonePattern = RegExp(r'(\+?\d[\d\-\s]{7,}\d)');
 
-enum _LinkType { url, phone }
+enum _LinkType { url, phone, email }
 
 class _LinkMatch {
   final int start;
@@ -52,6 +56,10 @@ Future<void> _openLink(String raw, _LinkType type) async {
     await launchUrl(Uri(scheme: 'tel', path: digits));
     return;
   }
+  if (type == _LinkType.email) {
+    await launchUrl(Uri(scheme: 'mailto', path: raw));
+    return;
+  }
   var url = raw;
   if (!url.startsWith('http://') && !url.startsWith('https://')) {
     url = 'https://$url';
@@ -59,12 +67,17 @@ Future<void> _openLink(String raw, _LinkType type) async {
   await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
 }
 
-/// URLs/phone numbers inside [text] become tappable blue spans; everything
-/// else stays plain. Pure text detection — no regard for [highlightQuery].
+/// URLs/phone numbers/email addresses inside [text] become tappable bold
+/// blue spans; everything else stays plain. Pure text detection — no
+/// regard for [highlightQuery].
 List<InlineSpan> _linkifyText(String text, {required TextStyle style}) {
   final matches = <_LinkMatch>[];
   for (final m in _urlPattern.allMatches(text)) {
     matches.add(_LinkMatch(m.start, m.end, _LinkType.url));
+  }
+  for (final m in _emailPattern.allMatches(text)) {
+    final overlaps = matches.any((e) => m.start < e.end && m.end > e.start);
+    if (!overlaps) matches.add(_LinkMatch(m.start, m.end, _LinkType.email));
   }
   for (final m in _phonePattern.allMatches(text)) {
     final overlaps = matches.any((e) => m.start < e.end && m.end > e.start);
@@ -87,7 +100,8 @@ List<InlineSpan> _linkifyText(String text, {required TextStyle style}) {
       TextSpan(
         text: raw,
         style: style.copyWith(
-          color: Colors.blueAccent,
+          color: Colors.blue,
+          fontWeight: FontWeight.bold,
           decoration: TextDecoration.underline,
         ),
         recognizer: TapGestureRecognizer()
@@ -232,7 +246,18 @@ class _SwipeToReply extends StatefulWidget {
   final Widget child;
   final VoidCallback onReply;
 
-  const _SwipeToReply({required this.child, required this.onReply});
+  /// False while in message-selection mode — a competing horizontal-drag
+  /// recognizer has no business being in the gesture arena then, and
+  /// removing it guarantees a tap on an already-selected message always
+  /// reaches that tap (to unselect it) instead of occasionally being
+  /// claimed by this drag detector.
+  final bool enabled;
+
+  const _SwipeToReply({
+    required this.child,
+    required this.onReply,
+    this.enabled = true,
+  });
 
   @override
   State<_SwipeToReply> createState() => _SwipeToReplyState();
@@ -245,14 +270,18 @@ class _SwipeToReplyState extends State<_SwipeToReply> {
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
-      onHorizontalDragUpdate: (details) {
-        if (details.delta.dx <= 0 && _dx <= 0) return;
-        setState(() => _dx = (_dx + details.delta.dx).clamp(0.0, 70.0));
-      },
-      onHorizontalDragEnd: (_) {
-        if (_dx > _threshold) widget.onReply();
-        setState(() => _dx = 0);
-      },
+      onHorizontalDragUpdate: !widget.enabled
+          ? null
+          : (details) {
+              if (details.delta.dx <= 0 && _dx <= 0) return;
+              setState(() => _dx = (_dx + details.delta.dx).clamp(0.0, 70.0));
+            },
+      onHorizontalDragEnd: !widget.enabled
+          ? null
+          : (_) {
+              if (_dx > _threshold) widget.onReply();
+              setState(() => _dx = 0);
+            },
       child: Stack(
         children: [
           if (_dx > 8)
@@ -1436,6 +1465,40 @@ class _IntegratedChatDetailScreenState
     if (_replyingTo != null) setState(() => _replyingTo = null);
   }
 
+  Future<void> _captureAndSendPhoto() async {
+    final XFile? picked = await ImagePicker().pickImage(
+      source: ImageSource.camera,
+    );
+    if (picked == null || !mounted) return;
+
+    final file = File(picked.path);
+    final caption = await _showCaptionSheet(
+      file: file,
+      type: MessageType.image,
+    );
+    if (caption == null || !mounted) return; // user cancelled the sheet
+
+    try {
+      await _provider.sendAttachment(
+        conversationId: widget.conversationId,
+        receiverId: widget.receiverId,
+        file: file,
+        fileName: picked.name,
+        messageType: MessageType.image,
+        caption: caption.isEmpty ? null : caption,
+        replyTo: _replyingTo,
+      );
+    } on ChatFileTooLargeException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+      return;
+    }
+    if (_replyingTo != null) setState(() => _replyingTo = null);
+  }
+
   /// Preview + optional caption sheet shown before an image/file upload,
   /// WhatsApp-style. Returns the caption text (possibly empty) on Send, or
   /// null if the user backed out without sending.
@@ -2177,16 +2240,21 @@ class _IntegratedChatDetailScreenState
             onPressed: () => _finishRecording(send: false),
           ),
           IconButton(
-            icon: Icon(Icons.send_rounded, color: colors.chatIconColor),
+            icon: Icon(Icons.send_rounded, color: colors.darkBlue),
             onPressed: () => _finishRecording(send: true),
           ),
         ],
       );
     }
     if (_hasText) {
-      return IconButton(
-        icon: Icon(Icons.send_rounded, color: colors.chatIconColor),
-        onPressed: _send,
+      return InkWell(
+        onTap: () {
+          _send();
+        },
+        child: CircleAvatar(
+          backgroundColor: colors.bottomsheetbgColor,
+          child: Icon(Icons.send_rounded, color: colors.darkBlue),
+        ),
       );
     }
     return GestureDetector(
@@ -2196,16 +2264,19 @@ class _IntegratedChatDetailScreenState
       onLongPressEnd: (_) => _endRecordGesture(),
       onLongPressCancel: _endRecordGesture,
       child: Container(
-        padding: const EdgeInsets.all(10),
+        // padding: const EdgeInsets.all(10),
         decoration: _isRecording
             ? BoxDecoration(
                 color: Colors.redAccent.withValues(alpha: 0.15),
                 shape: BoxShape.circle,
               )
             : null,
-        child: Icon(
-          Icons.mic_rounded,
-          color: _isRecording ? Colors.redAccent : colors.chatIconColor,
+        child: CircleAvatar(
+          backgroundColor: colors.bottomsheetbgColor,
+          child: Icon(
+            Icons.mic_rounded,
+            color: _isRecording ? Colors.redAccent : colors.darkBlue,
+          ),
         ),
       ),
     );
@@ -2217,22 +2288,19 @@ class _IntegratedChatDetailScreenState
       decoration: BoxDecoration(
         color: colors.bottomsheerCard1Color,
         border: Border(
-          left: BorderSide(
-            color: colors.chatIconColor ?? Colors.indigo,
-            width: 3,
-          ),
+          left: BorderSide(color: colors.darkBlue ?? Colors.indigo, width: 3),
         ),
       ),
       child: Row(
         children: [
-          Icon(Icons.edit_outlined, size: 16, color: colors.chatIconColor),
+          Icon(Icons.edit_outlined, size: 16, color: colors.darkBlue),
           const SizedBox(width: 8),
           Expanded(
             child: customText(
               title: 'Editing message',
               fontSize: 12,
               fontWeight: FontWeight.w600,
-              color: colors.chatIconColor,
+              color: colors.darkBlue,
             ),
           ),
           IconButton(
@@ -2529,6 +2597,12 @@ class _IntegratedChatDetailScreenState
     final allStarred = selected.isNotEmpty && selected.every((m) => m.starred);
     final singleSelected = _singleSelectedMessage;
     final canForward = _canForwardSelected;
+    final canEdit =
+        singleSelected != null &&
+        _canEditMessage(
+          singleSelected,
+          singleSelected.senderId == _provider.currentUserId,
+        );
     return AppBar(
       backgroundColor: colors.appbarColor,
       elevation: 0,
@@ -2579,7 +2653,13 @@ class _IntegratedChatDetailScreenState
         IconButton(
           tooltip: 'Copy',
           padding: const EdgeInsets.symmetric(horizontal: 6),
-          icon: Icon(Icons.copy_outlined, color: colors.headingColor),
+          icon: CustomNetworkImage(
+            imageUrl: CustomIconUrl.chatcopyicon,
+            defaultIcon: Icons.copy_outlined,
+            height: 22,
+            width: 22,
+            color: colors.headingColor,
+          ),
           onPressed: _copySelected,
         ),
         IconButton(
@@ -2608,13 +2688,29 @@ class _IntegratedChatDetailScreenState
           ),
           onPressed: _deleteSelectedDialog,
         ),
+        if (canEdit)
+          IconButton(
+            tooltip: 'Edit',
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            icon: CustomNetworkImage(
+              imageUrl: CustomIconUrl.editicon,
+              defaultIcon: Icons.edit,
+              height: 22,
+              width: 22,
+              color: colors.headingColor,
+            ),
+            onPressed: () {
+              final message = singleSelected;
+              _clearMessageSelection();
+              _startEdit(message);
+            },
+          ),
         if (canForward)
           IconButton(
             tooltip: 'Forward',
             padding: const EdgeInsets.symmetric(horizontal: 6),
-            icon: CustomNetworkImage(
-              imageUrl: CustomIconUrl.chatForwardIcon,
-              defaultIcon: Icons.forward_rounded,
+            icon: Image.asset(
+              CustomAssetUrl.forward,
               height: 22,
               width: 22,
               color: colors.headingColor,
@@ -2725,7 +2821,13 @@ class _IntegratedChatDetailScreenState
                   : [
                       IconButton(
                         tooltip: 'Search in chat',
-                        icon: Icon(Icons.search, color: colors.headingColor),
+                        icon: CustomNetworkImage(
+                          imageUrl: CustomIconUrl.searchicon,
+                          defaultIcon: Icons.search_rounded,
+                          height: 22,
+                          width: 22,
+                          color: colors.headingColor,
+                        ),
                         onPressed: () =>
                             setState(() => _isSearchingMessages = true),
                       ),
@@ -2744,347 +2846,363 @@ class _IntegratedChatDetailScreenState
           ),
         ),
         child: Column(
-        children: [
-          _buildPinnedBanner(colors),
-          Expanded(
-            child: Consumer<IntegratedChatProvider>(
-              builder: (context, provider, _) {
-                final messages = provider.messagesFor(widget.conversationId);
-                if (messages.isEmpty &&
-                    provider.isLoadingMessages(widget.conversationId)) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                if (messages.isEmpty) {
-                  return Center(
-                    child: customText(
-                      title: 'Say hello 👋',
-                      color: colors.subTitleColor,
-                    ),
-                  );
-                }
-
-                final reversed = messages.reversed.toList();
-                final highlightQuery =
-                    _isSearchingMessages &&
-                        _messageSearchQuery.trim().isNotEmpty
-                    ? _messageSearchQuery
-                    : null;
-                // Reversed list: a visually "below the last message"
-                // WhatsApp-style typing bubble is list index 0.
-                final showTyping = provider.isOtherPartyTyping(
-                  widget.conversationId,
-                );
-                _scheduleStickyDateUpdate();
-                return Stack(
-                  children: [
-                    KeyedSubtree(
-                      key: _messagesViewportKey,
-                      child: ListView.builder(
-                        controller: _scrollController,
-                        reverse: true,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 10,
-                        ),
-                        itemCount: reversed.length + (showTyping ? 1 : 0),
-                        itemBuilder: (context, index) {
-                          if (showTyping && index == 0) {
-                            return _buildTypingBubbleRow(colors);
-                          }
-                          final messageIndex = showTyping ? index - 1 : index;
-                          final message = reversed[messageIndex];
-                          final isMe =
-                              message.senderId == provider.currentUserId;
-                          final key = _messageKeys.putIfAbsent(
-                            message.clientMessageId,
-                            () => GlobalKey(),
-                          );
-
-                          final isNewDay =
-                              messageIndex == reversed.length - 1 ||
-                              IntegratedChatProvider.formatDateSeparator(
-                                    reversed[messageIndex + 1].createdAt,
-                                  ) !=
-                                  IntegratedChatProvider.formatDateSeparator(
-                                    message.createdAt,
-                                  );
-
-                          final isSelected =
-                              message.id != null &&
-                              _selectedMessageIds.contains(message.id);
-
-                          return Column(
-                            key: key,
-                            children: [
-                              if (isNewDay)
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 10,
-                                  ),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 4,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: colors.bottomsheerCard1Color,
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: customText(
-                                      title:
-                                          IntegratedChatProvider.formatDateSeparator(
-                                            message.createdAt,
-                                          ),
-                                      fontSize: 11,
-                                      color: colors.subTitleColor,
-                                    ),
-                                  ),
-                                ),
-                              if (isSelected && _selectedMessageIds.length == 1)
-                                _buildQuickReactionBar(colors),
-                              Container(
-                                color: isSelected
-                                    ? colors.chatAccentColor?.withValues(
-                                        alpha: 0.15,
-                                      )
-                                    : (message.clientMessageId ==
-                                              _flashMessageId
-                                          ? colors.chatAccentColor?.withValues(
-                                              alpha: 0.25,
-                                            )
-                                          : null),
-                                child: _SwipeToReply(
-                                  onReply: () => _startReply(message),
-                                  child: GestureDetector(
-                                    onTap: _isSelectingMessages
-                                        ? () => _toggleMessageSelection(
-                                            message.id,
-                                          )
-                                        : (_canEditMessage(message, isMe)
-                                              ? () =>
-                                                    _showEditOnlySheet(message)
-                                              : null),
-                                    onLongPress: () =>
-                                        _toggleMessageSelection(message.id),
-                                    child: _MessageBubble(
-                                      message: message,
-                                      isMe: isMe,
-                                      isDownloading: _downloadingMessageIds
-                                          .contains(message.clientMessageId),
-                                      onTapAttachment: () =>
-                                          _openAttachment(message),
-                                      onTapImage: (url) =>
-                                          _openImagePreview(url),
-                                      onTapLocation: () =>
-                                          _openLocation(message),
-                                      onTapContact: () =>
-                                          _showContactDetailsSheet(
-                                            message.contactMetadata,
-                                          ),
-                                      onRetry: () => _provider.retrySend(
-                                        conversationId: widget.conversationId,
-                                        clientMessageId:
-                                            message.clientMessageId,
-                                        receiverId: widget.receiverId,
-                                      ),
-                                      timeLabel: _timeLabel(message.createdAt),
-                                      highlightQuery: highlightQuery,
-                                      isAudioLoaded:
-                                          _playingMessageId ==
-                                          message.clientMessageId,
-                                      isAudioPlaying:
-                                          _playingMessageId ==
-                                              message.clientMessageId &&
-                                          _playerState == PlayerState.playing,
-                                      isAudioPreparing: _preparingAudioIds
-                                          .contains(message.clientMessageId),
-                                      audioPosition:
-                                          _playingMessageId ==
-                                              message.clientMessageId
-                                          ? _playbackPosition
-                                          : Duration.zero,
-                                      audioDuration:
-                                          _playingMessageId ==
-                                                  message.clientMessageId &&
-                                              _playbackDuration > Duration.zero
-                                          ? _playbackDuration
-                                          : Duration(
-                                              seconds:
-                                                  message.durationSeconds ?? 0,
-                                            ),
-                                      onToggleAudioPlay: () =>
-                                          _toggleAudioPlayback(message),
-                                      onSeekAudio: (position) =>
-                                          _audioPlayer.seek(position),
-                                      currentUserId: _provider.currentUserId,
-                                      onTapReply: _jumpToReplyOriginal,
-                                      onTapReaction: (emoji) =>
-                                          _sendQuickReaction(message, emoji),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          );
-                        },
+          children: [
+            _buildPinnedBanner(colors),
+            Expanded(
+              child: Consumer<IntegratedChatProvider>(
+                builder: (context, provider, _) {
+                  final messages = provider.messagesFor(widget.conversationId);
+                  if (messages.isEmpty &&
+                      provider.isLoadingMessages(widget.conversationId)) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  if (messages.isEmpty) {
+                    return Center(
+                      child: customText(
+                        title: 'Say hello 👋',
+                        color: colors.subTitleColor,
                       ),
-                    ),
-                    if (_stickyDateLabel != null)
-                      Positioned(
-                        top: 10,
-                        left: 0,
-                        right: 0,
-                        child: Center(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: colors.bottomsheerCard1Color,
-                              borderRadius: BorderRadius.circular(10),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.15),
-                                  blurRadius: 4,
-                                  offset: const Offset(0, 1),
+                    );
+                  }
+
+                  final reversed = messages.reversed.toList();
+                  final highlightQuery =
+                      _isSearchingMessages &&
+                          _messageSearchQuery.trim().isNotEmpty
+                      ? _messageSearchQuery
+                      : null;
+                  // Reversed list: a visually "below the last message"
+                  // WhatsApp-style typing bubble is list index 0.
+                  final showTyping = provider.isOtherPartyTyping(
+                    widget.conversationId,
+                  );
+                  _scheduleStickyDateUpdate();
+                  return Stack(
+                    children: [
+                      KeyedSubtree(
+                        key: _messagesViewportKey,
+                        child: ListView.builder(
+                          controller: _scrollController,
+                          reverse: true,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          itemCount: reversed.length + (showTyping ? 1 : 0),
+                          itemBuilder: (context, index) {
+                            if (showTyping && index == 0) {
+                              return _buildTypingBubbleRow(colors);
+                            }
+                            final messageIndex = showTyping ? index - 1 : index;
+                            final message = reversed[messageIndex];
+                            final isMe =
+                                message.senderId == provider.currentUserId;
+                            final key = _messageKeys.putIfAbsent(
+                              message.clientMessageId,
+                              () => GlobalKey(),
+                            );
+
+                            final isNewDay =
+                                messageIndex == reversed.length - 1 ||
+                                IntegratedChatProvider.formatDateSeparator(
+                                      reversed[messageIndex + 1].createdAt,
+                                    ) !=
+                                    IntegratedChatProvider.formatDateSeparator(
+                                      message.createdAt,
+                                    );
+
+                            final isSelected =
+                                message.id != null &&
+                                _selectedMessageIds.contains(message.id);
+
+                            return Column(
+                              key: key,
+                              children: [
+                                if (isNewDay)
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 10,
+                                    ),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: colors.bottomsheerCard1Color,
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: customText(
+                                        title:
+                                            IntegratedChatProvider.formatDateSeparator(
+                                              message.createdAt,
+                                            ),
+                                        fontSize: 11,
+                                        color: colors.subTitleColor,
+                                      ),
+                                    ),
+                                  ),
+                                if (isSelected &&
+                                    _selectedMessageIds.length == 1)
+                                  _buildQuickReactionBar(colors),
+                                Container(
+                                  color: isSelected
+                                      ? colors.selectedNavTabColor?.withValues(
+                                          alpha: 0.15,
+                                        )
+                                      : (message.clientMessageId ==
+                                                _flashMessageId
+                                            ? colors.chatAccentColor
+                                                  ?.withValues(alpha: 0.25)
+                                            : null),
+                                  child: _SwipeToReply(
+                                    onReply: () => _startReply(message),
+                                    enabled: !_isSelectingMessages,
+                                    child: GestureDetector(
+                                      onTap: _isSelectingMessages
+                                          ? () => _toggleMessageSelection(
+                                              message.id,
+                                            )
+                                          : (_canEditMessage(message, isMe)
+                                                ? () => _showEditOnlySheet(
+                                                    message,
+                                                  )
+                                                : null),
+                                      onLongPress: () =>
+                                          _toggleMessageSelection(message.id),
+                                      child: _MessageBubble(
+                                        message: message,
+                                        isMe: isMe,
+                                        isDownloading: _downloadingMessageIds
+                                            .contains(message.clientMessageId),
+                                        onTapAttachment: () =>
+                                            _openAttachment(message),
+                                        onTapImage: (url) =>
+                                            _openImagePreview(url),
+                                        onTapLocation: () =>
+                                            _openLocation(message),
+                                        onTapContact: () =>
+                                            _showContactDetailsSheet(
+                                              message.contactMetadata,
+                                            ),
+                                        onRetry: () => _provider.retrySend(
+                                          conversationId: widget.conversationId,
+                                          clientMessageId:
+                                              message.clientMessageId,
+                                          receiverId: widget.receiverId,
+                                        ),
+                                        timeLabel: _timeLabel(
+                                          message.createdAt,
+                                        ),
+                                        highlightQuery: highlightQuery,
+                                        isAudioLoaded:
+                                            _playingMessageId ==
+                                            message.clientMessageId,
+                                        isAudioPlaying:
+                                            _playingMessageId ==
+                                                message.clientMessageId &&
+                                            _playerState == PlayerState.playing,
+                                        isAudioPreparing: _preparingAudioIds
+                                            .contains(message.clientMessageId),
+                                        audioPosition:
+                                            _playingMessageId ==
+                                                message.clientMessageId
+                                            ? _playbackPosition
+                                            : Duration.zero,
+                                        audioDuration:
+                                            _playingMessageId ==
+                                                    message.clientMessageId &&
+                                                _playbackDuration >
+                                                    Duration.zero
+                                            ? _playbackDuration
+                                            : Duration(
+                                                seconds:
+                                                    message.durationSeconds ??
+                                                    0,
+                                              ),
+                                        onToggleAudioPlay: () =>
+                                            _toggleAudioPlayback(message),
+                                        onSeekAudio: (position) =>
+                                            _audioPlayer.seek(position),
+                                        currentUserId: _provider.currentUserId,
+                                        onTapReply: _jumpToReplyOriginal,
+                                        onTapReaction: (emoji) =>
+                                            _sendQuickReaction(message, emoji),
+                                      ),
+                                    ),
+                                  ),
                                 ),
                               ],
-                            ),
-                            child: customText(
-                              title: _stickyDateLabel!,
-                              fontSize: 11,
-                              color: colors.subTitleColor,
+                            );
+                          },
+                        ),
+                      ),
+                      if (_stickyDateLabel != null)
+                        Positioned(
+                          top: 10,
+                          left: 0,
+                          right: 0,
+                          child: Center(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: colors.bottomsheerCard1Color,
+                                borderRadius: BorderRadius.circular(10),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.15),
+                                    blurRadius: 4,
+                                    offset: const Offset(0, 1),
+                                  ),
+                                ],
+                              ),
+                              child: customText(
+                                title: _stickyDateLabel!,
+                                fontSize: 11,
+                                color: colors.subTitleColor,
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                  ],
-                );
-              },
-            ),
-          ),
-          SafeArea(
-            top: false,
-            child: Container(
-              color: colors.appbarColor,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (_editingMessage != null)
-                    _buildEditBanner(colors)
-                  else if (_replyingTo != null)
-                    _buildReplyBanner(colors),
-                  _buildQuickReplyPanel(colors),
-                  Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 6,
-                        ),
-                        child: Row(
-                          children: [
-                            if (!_isRecording)
-                              IconButton(
-                                icon: _showEmojiPicker
-                                    ? const Icon(
-                                        Icons.keyboard_rounded,
-                                        color: Color(0xFFFFC107),
-                                      )
-                                    : const CustomNetworkImage(
-                                        imageUrl: CustomIconUrl.chatEmojiIcon,
-                                        defaultIcon:
-                                            Icons.emoji_emotions_outlined,
-                                        height: 24,
-                                        width: 24,
-                                        color: Color(0xFFFFC107),
-                                      ),
-                                onPressed: _toggleEmojiPicker,
-                              )
-                            else
-                              const SizedBox.shrink(),
-                            Expanded(
-                              child: _isRecording
-                                  ? _buildRecordingInfo(colors)
-                                  : TextField(
-                                      controller: _controller,
-                                      focusNode: _composerFocusNode,
-                                      minLines: 1,
-                                      maxLines: 5,
-                                      onTap: () {
-                                        if (_showEmojiPicker) {
-                                          setState(
-                                            () => _showEmojiPicker = false,
-                                          );
-                                        }
-                                      },
-                                      decoration: InputDecoration(
-                                        hintText: 'Type a message...',
-                                        filled: true,
-                                        fillColor: colors.bottomsheerCard1Color,
-                                        contentPadding:
-                                            const EdgeInsets.symmetric(
-                                              horizontal: 14,
-                                              vertical: 10,
-                                            ),
-                                        suffixIcon: IconButton(
-                                          icon: Icon(
-                                            Icons.attach_file_rounded,
-                                            color: colors.chatIconColor,
-                                          ),
-                                          onPressed: _openAttachmentPicker,
-                                        ),
-                                        border: OutlineInputBorder(
-                                          borderRadius: BorderRadius.circular(
-                                            24,
-                                          ),
-                                          borderSide: BorderSide.none,
-                                        ),
-                                      ),
-                                    ),
-                            ),
-                            const SizedBox(width: 6),
-                            _buildTrailingSlot(colors),
-                          ],
-                        ),
-                      ),
-                      if (_isRecording && !_isLocked) _buildLockHint(colors),
                     ],
-                  ),
-                ],
+                  );
+                },
               ),
             ),
-          ),
-          Offstage(
-            offstage: !_showEmojiPicker,
-            child: SizedBox(
-              height: 280,
-              child: EmojiPicker(
-                onEmojiSelected: _insertEmoji,
-                config: Config(
-                  emojiViewConfig: EmojiViewConfig(
-                    backgroundColor: colors.bgColor ?? Colors.transparent,
-                  ),
-                  categoryViewConfig: CategoryViewConfig(
-                    backgroundColor: colors.appbarColor ?? Colors.transparent,
-                    indicatorColor: colors.chatIconColor ?? Colors.indigo,
-                    iconColor: colors.subTitleColor ?? Colors.grey,
-                    iconColorSelected: colors.chatIconColor ?? Colors.indigo,
-                  ),
-                  bottomActionBarConfig: BottomActionBarConfig(
-                    backgroundColor: colors.appbarColor ?? Colors.transparent,
-                    buttonColor: colors.chatIconColor ?? Colors.indigo,
-                  ),
-                  searchViewConfig: SearchViewConfig(
-                    backgroundColor: colors.appbarColor ?? Colors.transparent,
+            SafeArea(
+              top: false,
+              child: Container(
+                // color: colors.appbarColor,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_editingMessage != null)
+                      _buildEditBanner(colors)
+                    else if (_replyingTo != null)
+                      _buildReplyBanner(colors),
+                    _buildQuickReplyPanel(colors),
+                    Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 6,
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: _isRecording
+                                    ? _buildRecordingInfo(colors)
+                                    : TextField(
+                                        controller: _controller,
+                                        focusNode: _composerFocusNode,
+                                        minLines: 1,
+                                        maxLines: 5,
+                                        onTap: () {
+                                          if (_showEmojiPicker) {
+                                            setState(
+                                              () => _showEmojiPicker = false,
+                                            );
+                                          }
+                                        },
+                                        decoration: InputDecoration(
+                                          hintText: 'Message',
+                                          filled: true,
+                                          fillColor: colors.bottomsheetbgColor,
+                                          contentPadding:
+                                              const EdgeInsets.symmetric(
+                                                horizontal: 4,
+                                                vertical: 10,
+                                              ),
+                                          prefixIcon: IconButton(
+                                            icon: _showEmojiPicker
+                                                ? Icon(
+                                                    Icons.keyboard_rounded,
+                                                    color: colors.chatIconColor,
+                                                  )
+                                                : CustomNetworkImage(
+                                                    imageUrl: CustomIconUrl
+                                                        .chatEmojiIcon,
+                                                    defaultIcon: Icons
+                                                        .emoji_emotions_outlined,
+                                                    height: 24,
+                                                    width: 24,
+                                                    // color: colors.chatIconColor,
+                                                  ),
+                                            onPressed: _toggleEmojiPicker,
+                                          ),
+                                          suffixIcon: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              IconButton(
+                                                icon: Icon(
+                                                  Icons.attach_file_rounded,
+                                                  color: colors.darkBlue,
+                                                ),
+                                                onPressed:
+                                                    _openAttachmentPicker,
+                                              ),
+                                              IconButton(
+                                                icon: Icon(
+                                                  Icons.camera_alt_rounded,
+                                                  color: colors.darkBlue,
+                                                ),
+                                                onPressed: _captureAndSendPhoto,
+                                              ),
+                                            ],
+                                          ),
+                                          border: OutlineInputBorder(
+                                            borderRadius: BorderRadius.circular(
+                                              24,
+                                            ),
+                                            borderSide: BorderSide.none,
+                                          ),
+                                        ),
+                                      ),
+                              ),
+                              const SizedBox(width: 6),
+                              _buildTrailingSlot(colors),
+                            ],
+                          ),
+                        ),
+                        if (_isRecording && !_isLocked) _buildLockHint(colors),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Offstage(
+              offstage: !_showEmojiPicker,
+              child: SizedBox(
+                height: 280,
+                child: EmojiPicker(
+                  onEmojiSelected: _insertEmoji,
+                  config: Config(
+                    emojiViewConfig: EmojiViewConfig(
+                      backgroundColor: colors.bgColor ?? Colors.transparent,
+                    ),
+                    categoryViewConfig: CategoryViewConfig(
+                      backgroundColor: colors.appbarColor ?? Colors.transparent,
+                      indicatorColor: colors.darkBlue ?? Colors.indigo,
+                      iconColor: colors.subTitleColor ?? Colors.grey,
+                      iconColorSelected: colors.darkBlue ?? Colors.indigo,
+                    ),
+                    bottomActionBarConfig: BottomActionBarConfig(
+                      enabled: false,
+                    ),
+                    searchViewConfig: SearchViewConfig(
+                      backgroundColor: Colors.transparent,
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
         ),
       ),
     );
@@ -3710,54 +3828,54 @@ class _MessageBubble extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                if (!message.isDeleted) _replyQuoteBlock(context, textColor),
-                content,
-                const SizedBox(height: 2),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    if (message.edited && !message.isDeleted) ...[
+                  if (!message.isDeleted) _replyQuoteBlock(context, textColor),
+                  content,
+                  const SizedBox(height: 2),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      if (message.edited && !message.isDeleted) ...[
+                        customText(
+                          title: 'Edited',
+                          fontSize: 9,
+                          color: textColor.withValues(alpha: 0.6),
+                          fontStyle: FontStyle.italic,
+                        ),
+                        const SizedBox(width: 4),
+                      ],
+                      if (message.starred && !message.isDeleted) ...[
+                        const CustomNetworkImage(
+                          imageUrl: CustomIconUrl.chatStarIcon,
+                          defaultIcon: Icons.star,
+                          height: 10,
+                          width: 10,
+                          color: Constants.darkBlue,
+                        ),
+                        const SizedBox(width: 4),
+                      ],
+                      if (message.isPinnedActive && !message.isDeleted) ...[
+                        const CustomNetworkImage(
+                          imageUrl: CustomIconUrl.chatPinIcon,
+                          defaultIcon: Icons.push_pin,
+                          height: 10,
+                          width: 10,
+                          color: Constants.darkBlue,
+                        ),
+                        const SizedBox(width: 4),
+                      ],
                       customText(
-                        title: 'Edited',
+                        title: timeLabel,
                         fontSize: 9,
-                        color: textColor.withValues(alpha: 0.6),
-                        fontStyle: FontStyle.italic,
+                        color: textColor.withValues(alpha: 0.7),
                       ),
-                      const SizedBox(width: 4),
+                      if (isMe) ...[
+                        const SizedBox(width: 4),
+                        _statusIcon(textColor),
+                      ],
                     ],
-                    if (message.starred && !message.isDeleted) ...[
-                      const CustomNetworkImage(
-                        imageUrl: CustomIconUrl.chatStarIcon,
-                        defaultIcon: Icons.star,
-                        height: 10,
-                        width: 10,
-                        color: Constants.darkBlue,
-                      ),
-                      const SizedBox(width: 4),
-                    ],
-                    if (message.isPinnedActive && !message.isDeleted) ...[
-                      const CustomNetworkImage(
-                        imageUrl: CustomIconUrl.chatPinIcon,
-                        defaultIcon: Icons.push_pin,
-                        height: 10,
-                        width: 10,
-                        color: Constants.darkBlue,
-                      ),
-                      const SizedBox(width: 4),
-                    ],
-                    customText(
-                      title: timeLabel,
-                      fontSize: 9,
-                      color: textColor.withValues(alpha: 0.7),
-                    ),
-                    if (isMe) ...[
-                      const SizedBox(width: 4),
-                      _statusIcon(textColor),
-                    ],
-                  ],
-                ),
-              ],
+                  ),
+                ],
               ),
             ),
           ),

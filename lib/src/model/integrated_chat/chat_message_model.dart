@@ -151,19 +151,17 @@ class ChatMessage {
       fileSizeBytes: json['fileSizeBytes'],
       durationSeconds: json['durationSeconds'],
       status: MessageStatus.fromApi(json['status']),
-      createdAt:
-          DateTime.tryParse(json['createdAt']?.toString() ?? '') ??
-          DateTime.now(),
+      createdAt: parseUtcTimestamp(json['createdAt']) ?? DateTime.now(),
       caption: json['caption'],
       replyToMessageId: json['replyToMessageId'],
       replyTo: json['replyTo'] is Map<String, dynamic>
           ? ChatReplyPreview.fromJson(json['replyTo'] as Map<String, dynamic>)
           : null,
       edited: json['edited'] == true,
-      editedAt: DateTime.tryParse(json['editedAt']?.toString() ?? ''),
+      editedAt: parseUtcTimestamp(json['editedAt']),
       deleted: json['deleted'] == true,
       deletedForEveryone: json['deletedForEveryone'] == true,
-      deletedAt: DateTime.tryParse(json['deletedAt']?.toString() ?? ''),
+      deletedAt: parseUtcTimestamp(json['deletedAt']),
       locationMetadata: metadata != null && messageType == MessageType.location
           ? LocationMetadata.fromJson(metadata)
           : null,
@@ -171,10 +169,10 @@ class ChatMessage {
           ? ContactMetadata.fromJson(metadata)
           : null,
       starred: json['starred'] == true,
-      starredAt: DateTime.tryParse(json['starredAt']?.toString() ?? ''),
+      starredAt: parseUtcTimestamp(json['starredAt']),
       pinned: json['pinned'] == true,
-      pinnedAt: DateTime.tryParse(json['pinnedAt']?.toString() ?? ''),
-      pinExpiresAt: DateTime.tryParse(json['pinExpiresAt']?.toString() ?? ''),
+      pinnedAt: parseUtcTimestamp(json['pinnedAt']),
+      pinExpiresAt: parseUtcTimestamp(json['pinExpiresAt']),
       pinDuration: json['pinDuration'] != null
           ? PinDuration.fromApi(json['pinDuration']?.toString())
           : null,

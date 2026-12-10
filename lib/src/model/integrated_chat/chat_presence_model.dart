@@ -1,3 +1,5 @@
+import 'package:job_circle/src/model/integrated_chat/chat_enums.dart';
+
 class ChatPresence {
   final bool online;
   final DateTime? lastSeenAt;
@@ -7,7 +9,7 @@ class ChatPresence {
   factory ChatPresence.fromJson(Map<String, dynamic> json) {
     return ChatPresence(
       online: json['online'] == true,
-      lastSeenAt: DateTime.tryParse(json['lastSeenAt']?.toString() ?? ''),
+      lastSeenAt: parseUtcTimestamp(json['lastSeenAt']),
     );
   }
 }

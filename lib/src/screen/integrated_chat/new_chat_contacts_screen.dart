@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_contacts/flutter_contacts.dart' show PermissionStatus;
+import 'package:job_circle/custom_icon_url.dart';
 import 'package:job_circle/global.dart';
 import 'package:job_circle/src/constants/colors.dart';
 import 'package:job_circle/src/model/integrated_chat/synced_contact_model.dart';
@@ -256,7 +257,7 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen>
   String _tabLabel(_ContactsTab tab) {
     switch (tab) {
       case _ContactsTab.circle:
-        return 'My Circle';
+        return 'MyCircle';
       case _ContactsTab.phone:
         return 'Phone Contact';
     }
@@ -297,6 +298,17 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen>
     return true;
   }
 
+  /// A query that's digits-only (phone-number-like, no letters at all) —
+  /// those should only ever match Phone Contact's not-yet-on-JobCircle
+  /// rows, never a name. Anything with a letter in it is a name search and
+  /// behaves as before, across both tabs.
+  bool _isPhoneSearchQuery(String query) {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return false;
+    return RegExp(r'\d').hasMatch(trimmed) &&
+        !RegExp(r'[a-zA-Z]').hasMatch(trimmed);
+  }
+
   Widget _contactsListView(
     _ContactsTab tab,
     IntegratedChatProvider provider,
@@ -305,7 +317,19 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen>
     final source = tab == _ContactsTab.circle
         ? provider.circleContacts
         : provider.phoneContacts;
-    final filtered = provider.searchContacts(source, _query);
+    final List<SyncedContact> filtered;
+    if (_isPhoneSearchQuery(_query)) {
+      if (tab == _ContactsTab.circle) {
+        filtered = const [];
+      } else {
+        final notRegisteredOnly = source
+            .where((c) => c.relationship == ContactRelationship.notRegistered)
+            .toList();
+        filtered = provider.searchContacts(notRegisteredOnly, _query);
+      }
+    } else {
+      filtered = provider.searchContacts(source, _query);
+    }
     return filtered.isEmpty
         ? Center(
             child: customText(
@@ -502,7 +526,7 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen>
     return ListView(
       children: [
         if (registered.isNotEmpty) ...[
-          _sectionHeader('On Job Circle', colors),
+          _sectionHeader('Add to MyCircle', colors),
           ...registered.map((c) => _contactTile(c, colors, showPhone: false)),
         ],
         if (notRegistered.isNotEmpty) ...[
@@ -530,30 +554,110 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen>
     fontWeight: FontWeight.bold,
   );
 
+  /// My Circle only — no photo yet falls back to a gender icon before the
+  /// plain initial; Phone Contact always uses the initial (never a photo
+  /// or gender icon), regardless of what the sync response has.
+  Widget _genderFallbackAvatar(SyncedContact contact, AppColors colors) {
+    final gender = contact.gender?.toLowerCase();
+    if (gender == 'male') {
+      return Image(
+        image: const AssetImage(CustomAssetUrl.maleicon),
+        width: 40,
+        height: 40,
+        fit: BoxFit.cover,
+      );
+    }
+    if (gender == 'female') {
+      return Image(
+        image: const AssetImage(CustomAssetUrl.femalicon),
+        width: 40,
+        height: 40,
+        fit: BoxFit.cover,
+      );
+    }
+    return _avatarInitial(contact, colors);
+  }
+
+  Widget _circleAvatarContent(SyncedContact contact, AppColors colors) {
+    final avatar = contact.profileImageUrl;
+    if (avatar == null || avatar.isEmpty) {
+      return _genderFallbackAvatar(contact, colors);
+    }
+    // backgroundImage has no error-widget fallback — a dead/forbidden URL
+    // (this backend returns some as private S3 keys) would just leave a
+    // blank circle instead of recovering. Image.network's own errorBuilder,
+    // clipped into the circle, actually recovers.
+    return ClipOval(
+      child: Image.network(
+        "${GlobalConstants.Image_url}$avatar",
+        width: 40,
+        height: 40,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => _genderFallbackAvatar(contact, colors),
+      ),
+    );
+  }
+
+  /// My Circle only — profile headline (max 2 lines, ellipsis), else latest
+  /// experience ("role || company"), else latest education
+  /// ("degree from university"), else nothing.
+  Widget? _circleBioLine(SyncedContact contact, AppColors colors) {
+    final headline = contact.profileHeadline?.trim();
+    if (headline != null && headline.isNotEmpty) {
+      return customText(
+        title: headline,
+        fontSize: 12,
+        color: colors.subTitleColor,
+        maxlines: 2,
+        overflow: TextOverflow.ellipsis,
+      );
+    }
+
+    final experience = contact.latestExperience;
+    final role = experience?.role?.trim() ?? '';
+    final company = experience?.companyName?.trim() ?? '';
+    if (role.isNotEmpty || company.isNotEmpty) {
+      final text = [role, company].where((s) => s.isNotEmpty).join(' || ');
+      return customText(
+        title: text,
+        fontSize: 12,
+        color: colors.subTitleColor,
+        maxlines: 2,
+        overflow: TextOverflow.ellipsis,
+      );
+    }
+
+    final education = contact.latestEducation;
+    final degree = education?.degreeSpc?.trim() ?? '';
+    final university = education?.university?.trim() ?? '';
+    if (degree.isNotEmpty || university.isNotEmpty) {
+      final text = degree.isNotEmpty && university.isNotEmpty
+          ? '$degree from $university'
+          : (degree.isNotEmpty ? degree : university);
+      return customText(
+        title: text,
+        fontSize: 12,
+        color: colors.subTitleColor,
+        maxlines: 2,
+        overflow: TextOverflow.ellipsis,
+      );
+    }
+
+    return null;
+  }
+
   Widget _contactTile(
     SyncedContact contact,
     AppColors colors, {
     bool showPhone = true,
+    bool showProfileMedia = false,
   }) {
     final busy = _busyNumbers.contains(contact.normalizedPhone);
-    final avatar = contact.profileImageUrl;
     return ListTile(
       leading: CircleAvatar(
         backgroundColor: colors.chatIconColor?.withValues(alpha: 0.15),
-        // backgroundImage has no error-widget fallback — a dead/forbidden
-        // URL (this backend returns some as private S3 keys) would just
-        // leave a blank circle instead of the initials. Image.network's
-        // own errorBuilder, clipped into the circle, actually recovers.
-        child: (avatar != null && avatar.isNotEmpty)
-            ? ClipOval(
-                child: Image.network(
-                  "${GlobalConstants.Image_url}$avatar",
-                  width: 40,
-                  height: 40,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => _avatarInitial(contact, colors),
-                ),
-              )
+        child: showProfileMedia
+            ? _circleAvatarContent(contact, colors)
             : _avatarInitial(contact, colors),
       ),
       title: customText(
@@ -561,13 +665,15 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen>
         fontWeight: FontWeight.w600,
         color: colors.headingColor,
       ),
-      subtitle: showPhone
-          ? customText(
-              title: contact.phone,
-              fontSize: 12,
-              color: colors.subTitleColor,
-            )
-          : null,
+      subtitle: showProfileMedia
+          ? _circleBioLine(contact, colors)
+          : (showPhone
+                ? customText(
+                    title: contact.phone,
+                    fontSize: 12,
+                    color: colors.subTitleColor,
+                  )
+                : null),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -605,15 +711,26 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen>
   Widget _actionFor(SyncedContact contact, AppColors colors) {
     switch (contact.relationship) {
       case ContactRelationship.connected:
-        return _pillButton(
+        return IconButton(
+          icon: Image.asset(
+            CustomAssetUrl.wschat,
+            height: 22,
+            width: 22,
+            //color: colors.headingColor,
+          ),
+          onPressed: () {
+            _openChat(contact);
+          },
+        );
+      /*  _pillButton(
           'Chat',
           background: colors.selectedNavTabColor,
           textColor: colors.buttonTextColor,
           onTap: () => _openChat(contact),
-        );
+        ); */
       case ContactRelationship.requestSent:
         return _pillButton(
-          'Requested',
+          'Request Sent',
           background: colors.bottomsheerCard1Color,
           textColor: colors.subTitleColor,
           onTap: null,
@@ -640,7 +757,7 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen>
         );
       case ContactRelationship.canRequest:
         return _pillButton(
-          'Request',
+          'Connect',
           background: colors.selectedNavTabColor,
           textColor: colors.buttonTextColor,
           onTap: () => _request(contact),

@@ -472,14 +472,20 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen>
                         : 'Pin',
                     icon: CustomNetworkImage(
                       imageUrl:
-                          _conversationById(provider, _selectedIds.first)!.pinned
+                          _conversationById(
+                            provider,
+                            _selectedIds.first,
+                          )!.pinned
                           ? CustomIconUrl.chatPinIcon
                           : CustomIconUrl.chatUnpinIcon,
                       defaultIcon: Icons.push_pin,
                       height: 22,
                       width: 22,
                       color:
-                          _conversationById(provider, _selectedIds.first)!.pinned
+                          _conversationById(
+                            provider,
+                            _selectedIds.first,
+                          )!.pinned
                           ? Constants.darkBlue
                           : colors.headingColor,
                     ),
@@ -518,10 +524,19 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen>
             : [
                 IconButton(
                   tooltip: _isSearching ? 'Close search' : 'Search',
-                  icon: Icon(
-                    _isSearching ? Icons.close : Icons.search,
+                  icon: CustomNetworkImage(
+                    imageUrl: _isSearching
+                        ? CustomIconUrl.cancelicon
+                        : CustomIconUrl.searchicon,
+                    defaultIcon: Icons.search_rounded,
+                    height: 22,
+                    width: 22,
                     color: colors.headingColor,
                   ),
+                  /* Icon(
+                    _isSearching ? Icons.close : Icons.search,
+                    color: colors.headingColor,
+                  ), */
                   onPressed: _toggleSearch,
                 ),
                 _overflowMenu(colors, provider, visible),

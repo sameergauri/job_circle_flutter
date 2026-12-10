@@ -1,12 +1,51 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:job_circle/custom_icon_url.dart';
 import 'package:job_circle/src/constants/colors.dart';
 import 'package:job_circle/src/model/integrated_chat/quick_reply_model.dart';
 import 'package:job_circle/src/provider/integrated_chat/integrated_chat_provider.dart';
 import 'package:job_circle/src/services/integrated_chat/integrated_chat_api_service.dart'
     show ChatQuickReplyLimitExceededException;
+import 'package:job_circle/src/widgets/custom_network_image.dart';
 import 'package:job_circle/src/widgets/text/custom_text.dart';
 import 'package:provider/provider.dart';
+
+/// Shared by the list screen's delete action and the edit sheet's own
+/// Delete button — same confirmation either way.
+Future<bool?> showDeleteQuickReplyDialog(
+  BuildContext context,
+  QuickReplyModel item,
+) {
+  final colors = context.appColors;
+  return showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      backgroundColor: colors.bottomsheetbgColor,
+      title: customText(
+        title: 'Delete "${item.title}"?',
+        color: colors.headingColor,
+      ),
+      content: customText(
+        title: 'This quick reply will be removed permanently.',
+        color: colors.subTitleColor,
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext, false),
+          child: customText(title: 'Cancel', color: colors.subTitleColor),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext, true),
+          child: customText(
+            title: 'Delete',
+            color: Colors.redAccent,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
+    ),
+  );
+}
 
 /// Manage saved canned replies (create/edit/delete, search) — opened from
 /// the chat inbox's 3-dot menu.
@@ -53,35 +92,7 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
   }
 
   Future<void> _confirmDelete(QuickReplyModel item) async {
-    final colors = context.appColors;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: colors.bottomsheetbgColor,
-        title: customText(
-          title: 'Delete "${item.title}"?',
-          color: colors.headingColor,
-        ),
-        content: customText(
-          title: 'This quick reply will be removed permanently.',
-          color: colors.subTitleColor,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: customText(title: 'Cancel', color: colors.subTitleColor),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: customText(
-              title: 'Delete',
-              color: Colors.redAccent,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
-      ),
-    );
+    final confirmed = await showDeleteQuickReplyDialog(context, item);
     if (confirmed != true || !mounted) return;
     try {
       await context.read<IntegratedChatProvider>().deleteQuickReply(item.id);
@@ -121,7 +132,7 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
                 ),
               )
             : customText(
-                title: 'Quick Reply',
+                title: 'Quick Replies',
                 fontSize: 16,
                 fontWeight: FontWeight.bold,
                 color: colors.headingColor,
@@ -129,10 +140,19 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
         actions: [
           IconButton(
             tooltip: _isSearching ? 'Close search' : 'Search',
-            icon: Icon(
-              _isSearching ? Icons.close : Icons.search,
+            icon: CustomNetworkImage(
+              imageUrl: _isSearching
+                  ? CustomIconUrl.cancelicon
+                  : CustomIconUrl.searchicon,
+              defaultIcon: Icons.search_rounded,
+              height: 22,
+              width: 22,
               color: colors.headingColor,
             ),
+            /* Icon(
+              _isSearching ? Icons.close : Icons.search,
+              color: colors.headingColor,
+            ), */
             onPressed: _toggleSearch,
           ),
         ],
@@ -168,11 +188,7 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Icons.flash_on_outlined,
-              size: 48,
-              color: colors.chatAccentColor,
-            ),
+            Icon(Icons.bolt_outlined, size: 48, color: colors.chatAccentColor),
             const SizedBox(height: 12),
             customText(
               title: isSearchResult
@@ -204,52 +220,35 @@ class _QuickReplyCard extends StatelessWidget {
     final colors = context.appColors;
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: colors.bottomsheerCard1Color,
         borderRadius: BorderRadius.circular(12),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          customText(
-            title: item.title,
-            fontWeight: FontWeight.bold,
-            fontSize: 14,
-            color: colors.headingColor,
-          ),
-          const SizedBox(height: 6),
-          customText(
-            title: item.replyText,
-            color: colors.subTitleColor,
-            maxlines: 3,
-            overflow: TextOverflow.ellipsis,
-          ),
-          const SizedBox(height: 4),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              TextButton.icon(
-                onPressed: onEdit,
-                icon: Icon(
-                  Icons.edit_outlined,
-                  size: 16,
-                  color: colors.chatAccentColor,
-                ),
-                label: customText(title: 'Edit', color: colors.chatAccentColor),
-              ),
-              TextButton.icon(
-                onPressed: onDelete,
-                icon: const Icon(
-                  Icons.delete_outline,
-                  size: 16,
-                  color: Colors.redAccent,
-                ),
-                label: customText(title: 'Delete', color: Colors.redAccent),
-              ),
-            ],
-          ),
-        ],
+      child: ListTile(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        onTap: onEdit,
+        leading: Icon(
+          Icons.flash_on_outlined,
+          size: 20,
+          color: colors.chatAccentColor,
+        ),
+        title: customText(
+          title: item.title,
+          fontWeight: FontWeight.bold,
+          fontSize: 14,
+          color: colors.headingColor,
+        ),
+        subtitle: customText(
+          title: item.replyText,
+          color: colors.subTitleColor,
+          maxlines: 3,
+          overflow: TextOverflow.ellipsis,
+        ),
+        trailing: IconButton(
+          tooltip: 'Delete',
+          icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
+          onPressed: onDelete,
+        ),
       ),
     );
   }
@@ -274,7 +273,9 @@ class _QuickReplyFormSheetState extends State<_QuickReplyFormSheet> {
   @override
   void initState() {
     super.initState();
-    _titleController = TextEditingController(text: widget.existing?.title ?? '');
+    _titleController = TextEditingController(
+      text: widget.existing?.title ?? '',
+    );
     _replyController = TextEditingController(
       text: widget.existing?.replyText ?? '',
     );
@@ -304,6 +305,28 @@ class _QuickReplyFormSheetState extends State<_QuickReplyFormSheet> {
       return 'Reply text must be 2000 characters or fewer';
     }
     return null;
+  }
+
+  Future<void> _deleteExisting() async {
+    final existing = widget.existing;
+    if (existing == null) return;
+    final confirmed = await showDeleteQuickReplyDialog(context, existing);
+    if (confirmed != true || !mounted) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await context.read<IntegratedChatProvider>().deleteQuickReply(
+        existing.id,
+      );
+      if (mounted) Navigator.pop(context);
+    } catch (e) {
+      setState(() {
+        _error = 'Could not delete quick reply';
+        _saving = false;
+      });
+    }
   }
 
   Future<void> _save() async {
@@ -342,7 +365,9 @@ class _QuickReplyFormSheetState extends State<_QuickReplyFormSheet> {
   Widget build(BuildContext context) {
     final colors = context.appColors;
     return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.of(context).viewInsets.bottom,
+      ),
       child: Container(
         decoration: BoxDecoration(
           color: colors.bottomsheetbgColor,
@@ -405,33 +430,57 @@ class _QuickReplyFormSheetState extends State<_QuickReplyFormSheet> {
               ),
               if (_error != null) ...[
                 const SizedBox(height: 10),
-                customText(title: _error!, color: Colors.redAccent, fontSize: 12),
+                customText(
+                  title: _error!,
+                  color: Colors.redAccent,
+                  fontSize: 12,
+                ),
               ],
               const SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  onPressed: _saving ? null : _save,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: colors.selectedNavTabColor,
-                    foregroundColor: colors.buttonTextColor,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    elevation: 0,
-                  ),
-                  child: _saving
-                      ? SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: colors.buttonTextColor,
+              Row(
+                children: [
+                  if (widget.existing != null) ...[
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: _saving ? null : _deleteExisting,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.redAccent,
+                          side: const BorderSide(color: Colors.redAccent),
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
                           ),
-                        )
-                      : const Text('Save'),
-                ),
+                        ),
+                        child: const Text('Delete'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                  ],
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: _saving ? null : _save,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: colors.selectedNavTabColor,
+                        foregroundColor: colors.buttonTextColor,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        elevation: 0,
+                      ),
+                      child: _saving
+                          ? SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: colors.buttonTextColor,
+                              ),
+                            )
+                          : const Text('Save'),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),

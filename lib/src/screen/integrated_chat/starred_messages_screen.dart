@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:job_circle/custom_icon_url.dart';
 import 'package:job_circle/src/constants/colors.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_enums.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_message_model.dart';
@@ -9,6 +10,7 @@ import 'package:job_circle/src/model/integrated_chat/chat_starred_message_model.
 import 'package:job_circle/src/provider/integrated_chat/integrated_chat_provider.dart';
 import 'package:job_circle/src/screen/integrated_chat/integrated_chat_detail_screen.dart';
 import 'package:job_circle/src/services/integrated_chat/integrated_chat_api_service.dart';
+import 'package:job_circle/src/widgets/custom_network_image.dart';
 import 'package:job_circle/src/widgets/text/custom_text.dart';
 import 'package:provider/provider.dart';
 
@@ -81,7 +83,10 @@ class _StarredMessagesScreenState extends State<StarredMessagesScreen> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         backgroundColor: colors.bottomsheetbgColor,
-        title: customText(title: 'Unstar all messages?', color: colors.headingColor),
+        title: customText(
+          title: 'Unstar all messages?',
+          color: colors.headingColor,
+        ),
         content: customText(
           title: 'This will remove every starred message from this list.',
           color: colors.subTitleColor,
@@ -155,10 +160,19 @@ class _StarredMessagesScreenState extends State<StarredMessagesScreen> {
           if (hasItems || _isSearching)
             IconButton(
               tooltip: _isSearching ? 'Close search' : 'Search',
-              icon: Icon(
-                _isSearching ? Icons.close : Icons.search,
+              icon: CustomNetworkImage(
+                imageUrl: _isSearching
+                    ? CustomIconUrl.cancelicon
+                    : CustomIconUrl.searchicon,
+                defaultIcon: Icons.search_rounded,
+                height: 22,
+                width: 22,
                 color: colors.headingColor,
               ),
+              /* Icon(
+                _isSearching ? Icons.close : Icons.search,
+                color: colors.headingColor,
+              ), */
               onPressed: _toggleSearch,
             ),
           if (hasItems && !_isSearching)
@@ -195,11 +209,10 @@ class _StarredMessagesScreenState extends State<StarredMessagesScreen> {
             controller: _scrollController,
             padding: const EdgeInsets.symmetric(vertical: 8),
             itemCount:
-                provider.starredMessages.length + (provider.hasMoreStarred ? 1 : 0),
-            separatorBuilder: (context, index) => Divider(
-              height: 1,
-              color: colors.bottomsheerCard1Color,
-            ),
+                provider.starredMessages.length +
+                (provider.hasMoreStarred ? 1 : 0),
+            separatorBuilder: (context, index) =>
+                Divider(height: 1, color: colors.bottomsheerCard1Color),
             itemBuilder: (context, index) {
               if (index >= provider.starredMessages.length) {
                 return const Padding(
@@ -208,10 +221,7 @@ class _StarredMessagesScreenState extends State<StarredMessagesScreen> {
                 );
               }
               final item = provider.starredMessages[index];
-              return _StarredRow(
-                item: item,
-                onTap: () => _openInChat(item),
-              );
+              return _StarredRow(item: item, onTap: () => _openInChat(item));
             },
           );
         },
@@ -262,7 +272,8 @@ class _StarredRow extends StatelessWidget {
 
   const _StarredRow({required this.item, required this.onTap});
 
-  String _dateLabel() => DateFormat('dd/MM/yy').format(item.message.createdAt.toLocal());
+  String _dateLabel() =>
+      DateFormat('dd/MM/yy').format(item.message.createdAt.toLocal());
 
   @override
   Widget build(BuildContext context) {
@@ -283,7 +294,9 @@ class _StarredRow extends StatelessWidget {
               children: [
                 CircleAvatar(
                   radius: 14,
-                  backgroundColor: colors.chatAccentColor?.withValues(alpha: 0.15),
+                  backgroundColor: colors.chatAccentColor?.withValues(
+                    alpha: 0.15,
+                  ),
                   backgroundImage: (avatarUrl != null && avatarUrl.isNotEmpty)
                       ? NetworkImage(avatarUrl)
                       : null,
@@ -349,9 +362,11 @@ class _StarredRow extends StatelessWidget {
   }
 }
 
-/// Read-only message-bubble preview used on the Starred screen — matches
-/// the chat detail screen's own bubble colors/theme but doesn't support
-/// any interaction of its own (tapping the whole row jumps to the real
+/// Read-only message-bubble preview used on the Starred screen — a sent
+/// bubble uses the appbar/theme surface color here instead of the chat
+/// detail screen's own green sent-bubble color, since this screen has no
+/// wallpaper backdrop for that green to sit against. Doesn't support any
+/// interaction of its own (tapping the whole row jumps to the real
 /// conversation instead, where every normal action is still available).
 class _StarredBubblePreview extends StatelessWidget {
   final ChatMessage message;
@@ -360,7 +375,7 @@ class _StarredBubblePreview extends StatelessWidget {
   const _StarredBubblePreview({required this.message, required this.isMe});
 
   Color _bubbleColor(AppColors colors) => isMe
-      ? (colors.chatBubbleSentColor ?? const Color(0xFFDCF4D4))
+      ? (colors.appbarColor ?? Colors.grey.shade200)
       : (colors.bottomsheerCard1Color ?? Colors.grey.shade200);
 
   Color _textColorFor(Color bubbleColor) => bubbleColor.computeLuminance() > 0.5
@@ -504,7 +519,11 @@ class _StarredBubblePreview extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
-              Icon(Icons.star, size: 9, color: textColor.withValues(alpha: 0.8)),
+              Icon(
+                Icons.star,
+                size: 9,
+                color: textColor.withValues(alpha: 0.8),
+              ),
               const SizedBox(width: 3),
               customText(
                 title: _timeLabel(),

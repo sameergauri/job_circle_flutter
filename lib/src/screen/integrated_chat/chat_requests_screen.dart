@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:job_circle/custom_icon_url.dart';
+import 'package:job_circle/global.dart';
 import 'package:job_circle/src/constants/colors.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_request_model.dart';
 import 'package:job_circle/src/model/integrated_chat/synced_contact_model.dart';
@@ -76,6 +78,124 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
     fontWeight: FontWeight.bold,
   );
 
+  /// Photo if present, else a gender icon, else the plain initial —
+  /// shared by Received and Sent.
+  Widget _genderFallbackAvatar({
+    required String? gender,
+    required String label,
+    required AppColors colors,
+    required double size,
+  }) {
+    final g = gender?.toLowerCase();
+    if (g == 'male') {
+      return ClipOval(
+        child: Image(
+          image: const AssetImage(CustomAssetUrl.maleicon),
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+        ),
+      );
+    }
+    if (g == 'female') {
+      return ClipOval(
+        child: Image(
+          image: const AssetImage(CustomAssetUrl.femalicon),
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+        ),
+      );
+    }
+    return _avatarInitial(label, colors);
+  }
+
+  Widget _avatarContent({
+    required String? profileImageUrl,
+    required String? gender,
+    required String label,
+    required AppColors colors,
+    required double size,
+  }) {
+    final avatar = profileImageUrl;
+    if (avatar == null || avatar.isEmpty) {
+      return _genderFallbackAvatar(
+        gender: gender,
+        label: label,
+        colors: colors,
+        size: size,
+      );
+    }
+    final resolvedUrl = avatar.startsWith('http://') || avatar.startsWith('https://')
+        ? avatar
+        : "${GlobalConstants.Image_url}$avatar";
+    return ClipOval(
+      child: Image.network(
+        resolvedUrl,
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => _genderFallbackAvatar(
+          gender: gender,
+          label: label,
+          colors: colors,
+          size: size,
+        ),
+      ),
+    );
+  }
+
+  /// Profile headline (max 2 lines, ellipsis), else latest experience
+  /// ("role || company"), else latest education ("degree from
+  /// university"), else nothing — shared by Received and Sent.
+  Widget? _bioLine({
+    required String? profileHeadline,
+    required LatestExperience? latestExperience,
+    required LatestEducation? latestEducation,
+    required AppColors colors,
+  }) {
+    final headline = profileHeadline?.trim();
+    if (headline != null && headline.isNotEmpty) {
+      return customText(
+        title: headline,
+        fontSize: 12,
+        color: colors.subTitleColor,
+        maxlines: 2,
+        overflow: TextOverflow.ellipsis,
+      );
+    }
+
+    final role = latestExperience?.role?.trim() ?? '';
+    final company = latestExperience?.companyName?.trim() ?? '';
+    if (role.isNotEmpty || company.isNotEmpty) {
+      final text = [role, company].where((s) => s.isNotEmpty).join(' || ');
+      return customText(
+        title: text,
+        fontSize: 12,
+        color: colors.subTitleColor,
+        maxlines: 2,
+        overflow: TextOverflow.ellipsis,
+      );
+    }
+
+    final degree = latestEducation?.degreeSpc?.trim() ?? '';
+    final university = latestEducation?.university?.trim() ?? '';
+    if (degree.isNotEmpty || university.isNotEmpty) {
+      final text = degree.isNotEmpty && university.isNotEmpty
+          ? '$degree from $university'
+          : (degree.isNotEmpty ? degree : university);
+      return customText(
+        title: text,
+        fontSize: 12,
+        color: colors.subTitleColor,
+        maxlines: 2,
+        overflow: TextOverflow.ellipsis,
+      );
+    }
+
+    return null;
+  }
+
   Widget _buildSentList(IntegratedChatProvider provider, AppColors colors) {
     final sent = provider.sentRequestContacts;
     if (sent.isEmpty) {
@@ -93,26 +213,28 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
       itemBuilder: (context, index) {
         final contact = sent[index];
         final busy = _busyPhones.contains(contact.normalizedPhone);
-        final avatar = contact.profileImageUrl;
         return ListTile(
           leading: CircleAvatar(
+            radius: 20,
             backgroundColor: colors.chatIconColor?.withValues(alpha: 0.15),
-            backgroundImage: (avatar != null && avatar.isNotEmpty)
-                ? NetworkImage(avatar)
-                : null,
-            child: (avatar == null || avatar.isEmpty)
-                ? _avatarInitial(contact.label, colors)
-                : null,
+            child: _avatarContent(
+              profileImageUrl: contact.profileImageUrl,
+              gender: contact.gender,
+              label: contact.label,
+              colors: colors,
+              size: 40,
+            ),
           ),
           title: customText(
             title: contact.label,
             fontWeight: FontWeight.w600,
             color: colors.headingColor,
           ),
-          subtitle: customText(
-            title: contact.phone,
-            fontSize: 12,
-            color: colors.subTitleColor,
+          subtitle: _bioLine(
+            profileHeadline: contact.profileHeadline,
+            latestExperience: contact.latestExperience,
+            latestEducation: contact.latestEducation,
+            colors: colors,
           ),
           trailing: busy
               ? const SizedBox(
@@ -203,34 +325,28 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
               itemBuilder: (context, index) {
                 final request = provider.incomingRequests[index];
                 final busy = _busyRequestIds.contains(request.requestId);
-                final avatar = request.senderProfileImageUrl;
-                final subtitleParts = [
-                  if (request.senderMobile != null && request.senderMobile!.isNotEmpty)
-                    request.senderMobile!,
-                  if (request.senderRole != null && request.senderRole!.isNotEmpty)
-                    request.senderRole!,
-                ];
+                final bioLine = _bioLine(
+                  profileHeadline: request.profileHeadline,
+                  latestExperience: request.latestExperience,
+                  latestEducation: request.latestEducation,
+                  colors: colors,
+                );
 
                 return Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                   child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       CircleAvatar(
                         radius: 24,
                         backgroundColor: colors.chatIconColor?.withValues(alpha: 0.15),
-                        backgroundImage: (avatar != null && avatar.isNotEmpty)
-                            ? NetworkImage(avatar)
-                            : null,
-                        child: (avatar == null || avatar.isEmpty)
-                            ? customText(
-                                title: request.senderName.isNotEmpty
-                                    ? request.senderName[0].toUpperCase()
-                                    : '?',
-                                color: colors.chatIconColor,
-                                fontWeight: FontWeight.bold,
-                              )
-                            : null,
+                        child: _avatarContent(
+                          profileImageUrl: request.senderProfileImageUrl,
+                          gender: request.gender,
+                          label: request.senderName,
+                          colors: colors,
+                          size: 48,
+                        ),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
@@ -242,15 +358,9 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
                               fontWeight: FontWeight.w600,
                               color: colors.headingColor,
                             ),
-                            if (subtitleParts.isNotEmpty) ...[
+                            if (bioLine != null) ...[
                               const SizedBox(height: 2),
-                              customText(
-                                title: subtitleParts.join(' · '),
-                                fontSize: 12,
-                                color: colors.subTitleColor,
-                                maxlines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
+                              bioLine,
                             ],
                             const SizedBox(height: 2),
                             customText(
@@ -258,44 +368,53 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
                               fontSize: 11,
                               color: colors.subTitleColor,
                             ),
+                            const SizedBox(height: 8),
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: busy
+                                  ? const SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        TextButton(
+                                          onPressed: () =>
+                                              _respond(request, accept: false),
+                                          child: customText(
+                                            title: 'Cancel',
+                                            color: colors.subTitleColor,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        ElevatedButton(
+                                          onPressed: () =>
+                                              _respond(request, accept: true),
+                                          style: ElevatedButton.styleFrom(
+                                            backgroundColor:
+                                                colors.selectedNavTabColor,
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(8),
+                                            ),
+                                            elevation: 0,
+                                          ),
+                                          child: customText(
+                                            title: 'Accept',
+                                            color: colors.buttonTextColor,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                            ),
                           ],
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      if (busy)
-                        const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      else
-                        Row(
-                          children: [
-                            TextButton(
-                              onPressed: () => _respond(request, accept: false),
-                              child: customText(
-                                title: 'Cancel',
-                                color: colors.subTitleColor,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            ElevatedButton(
-                              onPressed: () => _respond(request, accept: true),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: colors.selectedNavTabColor,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                elevation: 0,
-                              ),
-                              child: customText(
-                                title: 'Accept',
-                                color: colors.buttonTextColor,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
                     ],
                   ),
                 );

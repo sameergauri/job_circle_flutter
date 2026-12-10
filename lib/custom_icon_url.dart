@@ -287,6 +287,14 @@ class CustomIconUrl {
       'https://cdn-icons-png.flaticon.com/128/3917/3917161.png';
   static const chatForwardIcon =
       'https://cdn-icons-png.flaticon.com/128/17366/17366788.png';
+  static const bellicon =
+      'https://cdn-icons-png.flaticon.com/128/9783/9783936.png';
+  static const searchicon =
+      'https://cdn-icons-png.flaticon.com/128/19026/19026023.png';
+  static const chatcopyicon =
+      'https://cdn-icons-png.flaticon.com/128/7073/7073707.png';
+  static const quickrepliesicon =
+      'https://cdn-icons-png.flaticon.com/128/18805/18805353.png';
 }
 
 class CustomAssetUrl {
@@ -331,6 +339,8 @@ class CustomAssetUrl {
   static const shareIcon = '$_baseurl/sharelogo.png';
   static const verifyIcon = '$_baseurl/verify_icon.png';
   static const shareIconDarkMode = '$_baseurl/sharelogo1.png';
-  static const chatbglight = '$_baseurl/chatbglight.jpeg';
+  static const chatbglight = '$_baseurl/chatbglight.png';
   static const chatbgdark = '$_baseurl/chatbgdark.jpeg';
+  static const wschat = '$_baseurl/wschat.png';
+  static const forward = '$_baseurl/forward.png';
 }

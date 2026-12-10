@@ -444,7 +444,7 @@ class _JobHomePageState extends State<JobHomePage> {
                 ),
                 actions: [
                   Padding(
-                    padding: const EdgeInsets.only(right: 8.0),
+                    padding: const EdgeInsets.only(right: 12, left: 8),
                     child: Row(
                       children: [
                         Consumer<IntegratedChatProvider>(
@@ -458,33 +458,41 @@ class _JobHomePageState extends State<JobHomePage> {
                               );
                             },
                             child: Stack(
+                              clipBehavior: Clip.none,
                               alignment: Alignment.center,
                               children: [
-                                Icon(
+                                CustomNetworkImage(
+                                  height: 20,
+                                  width: 20,
+                                  imageUrl: CustomIconUrl.bellicon,
+                                  defaultIcon: Icons.notifications_outlined,
+                                  color: customColors.orangeLine,
+                                ),
+                                /* Icon(
                                   Icons.notifications_outlined,
                                   color: customColors.headingColor,
-                                ),
+                                ), */
                                 if (provider.pendingRequestCount > 0)
                                   Positioned(
-                                    top: 8,
-                                    right: 8,
+                                    top: -4,
+                                    right: -6,
                                     child: Container(
                                       padding: const EdgeInsets.symmetric(
-                                        horizontal: 5,
+                                        horizontal: 1,
                                         vertical: 1,
                                       ),
                                       decoration: BoxDecoration(
-                                        color: const Color(0xFFDC2626),
+                                        color: customColors.orangeLine,
                                         borderRadius: BorderRadius.circular(10),
                                       ),
                                       constraints: const BoxConstraints(
-                                        minWidth: 16,
+                                        minWidth: 12,
                                       ),
                                       child: customText(
                                         title: provider.pendingRequestCount > 99
                                             ? '99+'
                                             : '${provider.pendingRequestCount}',
-                                        fontSize: 10,
+                                        fontSize: 6,
                                         color: Colors.white,
                                         textAlign: TextAlign.center,
                                       ),
@@ -494,7 +502,7 @@ class _JobHomePageState extends State<JobHomePage> {
                             ),
                           ),
                         ),
-                        SizedBox(width: 10),
+                        SizedBox(width: 20),
                         Consumer<IntegratedChatProvider>(
                           builder: (context, provider, _) => InkWell(
                             onTap: () {
@@ -507,39 +515,45 @@ class _JobHomePageState extends State<JobHomePage> {
                               );
                             },
                             child: Stack(
+                              clipBehavior: Clip.none,
                               alignment: Alignment.center,
                               children: [
-                                CustomNetworkImage(
+                                Image.asset(
+                                  CustomAssetUrl.wschat,
+                                  height: 24,
+                                  // color: Constants.subtitleclr,
+                                ),
+                                /*  CustomNetworkImage(
                                   height: 24,
                                   width: 24,
                                   imageUrl: CustomIconUrl.messageicon,
                                   defaultIcon: Icons.error_outline,
-                                ),
+                                ), */
                                 /*  Icon(
                                   Icons.chat_bubble_outline_outlined,
                                   color: customColors.subtitleTextColor,
                                 ), */
                                 if (provider.totalUnreadCount > 0)
                                   Positioned(
-                                    top: 8,
-                                    right: 8,
+                                    top: -4,
+                                    right: -6,
                                     child: Container(
                                       padding: const EdgeInsets.symmetric(
-                                        horizontal: 5,
+                                        horizontal: 1,
                                         vertical: 1,
                                       ),
                                       decoration: BoxDecoration(
-                                        color: const Color(0xFFDC2626),
+                                        color: customColors.orangeLine,
                                         borderRadius: BorderRadius.circular(10),
                                       ),
                                       constraints: const BoxConstraints(
-                                        minWidth: 16,
+                                        minWidth: 12,
                                       ),
                                       child: customText(
                                         title: provider.totalUnreadCount > 99
                                             ? '99+'
                                             : '${provider.totalUnreadCount}',
-                                        fontSize: 10,
+                                        fontSize: 6,
                                         color: Colors.white,
                                         textAlign: TextAlign.center,
                                       ),

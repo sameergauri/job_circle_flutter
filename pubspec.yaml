@@ -73,6 +73,8 @@ dependencies:
   flutter_map: ^7.0.2
   latlong2: ^0.9.1
   geolocator: ^13.0.1
+  # For integrated chat composer's camera button (capture-and-send a photo)
+  image_picker: ^1.1.2
 
 dependency_overrides:
    file_picker: ^12.1.3

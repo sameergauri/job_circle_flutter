@@ -407,13 +407,18 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
       jobId: jobId,
     );
 
+    // Deliberately NOT inserted into the inbox list yet — a brand new (or
+    // still-empty) direct conversation only belongs in the inbox once a
+    // message has actually been sent in it (see `_bumpConversationPreview`,
+    // which upserts/refreshes the inbox tile the moment that happens). If
+    // it's already a known conversation (has prior messages), refresh its
+    // existing inbox entry so stale favorite/pin/preview state doesn't
+    // linger — but still don't insert a brand new one.
     final existingIndex = _conversations.indexWhere((c) => c.id == conversation.id);
-    if (existingIndex == -1) {
-      _conversations.insert(0, conversation);
-    } else {
+    if (existingIndex != -1) {
       _conversations[existingIndex] = conversation;
+      notifyListeners();
     }
-    notifyListeners();
     return conversation;
   }
 
@@ -433,9 +438,14 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
       _loadPresence(partnerId);
       if (_socket.isConnected) _subscribePresence(partnerId);
     }
-    if (!_messagesByConversation.containsKey(conversationId)) {
-      await loadInitialMessages(conversationId);
-    }
+    // Always re-fetch (never conditionally skipped just because something's
+    // already cached) — e.g. the very first message after a request gets
+    // accepted can reach the inbox via a `CONVERSATION`/`MESSAGE` event
+    // before this screen ever opens, without ever populating this
+    // conversation's own message list. `loadInitialMessages` merges with
+    // whatever's already cached rather than replacing it, so this is safe
+    // and never loses an already-appended live/optimistic message.
+    await loadInitialMessages(conversationId);
     await markRead(conversationId);
   }
 
@@ -1154,11 +1164,11 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
       );
       _persistContactCache();
     }
-    if (data['conversation'] is Map<String, dynamic>) {
-      _upsertConversation(
-        ChatConversation.fromJson(data['conversation'] as Map<String, dynamic>),
-      );
-    }
+    // Deliberately NOT upserted into the inbox list yet — an accepted
+    // request's conversation only belongs in the inbox once a message is
+    // actually sent in it. The conversationId just saved onto the contact
+    // above is already enough to open the chat screen directly if the
+    // user navigates there from the (now CONNECTED) contact.
     notifyListeners();
   }
 
@@ -2058,9 +2068,7 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
     _applyStarredChange(
       messageIds: ids,
       starred: data['starred'] == true,
-      starredAt:
-          DateTime.tryParse(data['starredAt']?.toString() ?? '') ??
-          DateTime.now(),
+      starredAt: parseUtcTimestamp(data['starredAt']) ?? DateTime.now(),
     );
   }
 
@@ -2189,13 +2197,73 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
       duration: duration,
       replaceOldestIfFull: replaceOldestIfFull,
     );
-    await _refreshPinStateFor(message.conversationId);
+    // Update immediately from what's already known locally and
+    // notifyListeners() right away — the pin icon must not wait on a
+    // second round-trip (getPinnedMessages) before it can show up.
+    // pinExpiresAt here is only an approximation of the exact
+    // server-computed instant; _refreshPinStateFor corrects it
+    // shortly after in the background.
+    _applyLocalPinState(message, pinned: true, duration: duration);
+    unawaited(_refreshPinStateFor(message.conversationId));
   }
 
   Future<void> unpinMessage(ChatMessage message) async {
     if (message.id == null) return;
     await IntegratedChatApiService.unpinMessage(messageId: message.id!);
-    await _refreshPinStateFor(message.conversationId);
+    _applyLocalPinState(message, pinned: false, duration: null);
+    unawaited(_refreshPinStateFor(message.conversationId));
+  }
+
+  DateTime? _approximatePinExpiry(PinDuration duration) {
+    switch (duration) {
+      case PinDuration.hours24:
+        return DateTime.now().add(const Duration(hours: 24));
+      case PinDuration.days7:
+        return DateTime.now().add(const Duration(days: 7));
+      case PinDuration.always:
+        return null;
+    }
+  }
+
+  /// Immediate, optimistic pin/unpin — applied the instant the REST call
+  /// succeeds, independent of [_refreshPinStateFor]'s own round-trip, so
+  /// the pin icon (and the pinned-messages banner, via
+  /// [_syncPinnedListEntry]) reflects the change right away without
+  /// needing to leave and re-enter the chat.
+  void _applyLocalPinState(
+    ChatMessage message, {
+    required bool pinned,
+    required PinDuration? duration,
+  }) {
+    final list = _messagesByConversation[message.conversationId];
+    ChatMessage? applied;
+    if (list != null) {
+      final index = list.indexWhere((m) => m.id == message.id);
+      if (index != -1) {
+        applied = pinned
+            ? list[index].copyWith(
+                pinned: true,
+                pinnedAt: DateTime.now(),
+                pinExpiresAt: _approximatePinExpiry(duration!),
+                pinDuration: duration,
+                pinnedByUserId: _currentUserId,
+              )
+            : list[index].copyWith(clearPin: true);
+        list[index] = applied;
+      }
+    }
+    applied ??= pinned
+        ? message.copyWith(
+            pinned: true,
+            pinnedAt: DateTime.now(),
+            pinExpiresAt: _approximatePinExpiry(duration!),
+            pinDuration: duration,
+            pinnedByUserId: _currentUserId,
+          )
+        : message.copyWith(clearPin: true);
+    _syncPinnedListEntry(message.conversationId, applied);
+    _schedulePinExpiry(applied);
+    notifyListeners();
   }
 
   /// Reconciles every loaded message's pin state (and the pinned-messages
@@ -2308,6 +2376,7 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
   void _handleMessagePinnedEvent(Map<String, dynamic> data) {
     final conversationId = _resolvePinEventConversationId(data);
     if (conversationId == null) return;
+    _applyPinEventPayload(conversationId, data, pinned: true);
     unawaited(_refreshPinStateFor(conversationId));
   }
 
@@ -2316,7 +2385,50 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
   void _handleMessageUnpinnedEvent(Map<String, dynamic> data) {
     final conversationId = _resolvePinEventConversationId(data);
     if (conversationId == null) return;
+    _applyPinEventPayload(conversationId, data, pinned: false);
     unawaited(_refreshPinStateFor(conversationId));
+  }
+
+  /// Applies whatever pin fields a live `MESSAGE_PINNED`/`MESSAGE_UNPINNED`
+  /// socket payload carries immediately — deduplicating is naturally
+  /// idempotent here (re-applying the same authoritative values twice is
+  /// harmless), so this doesn't wait on [_refreshPinStateFor]'s own
+  /// round-trip for the pin icon (or the banner) to update. Only a no-op
+  /// when the message isn't loaded locally at all, in which case
+  /// [_refreshPinStateFor] alone still catches it up.
+  void _applyPinEventPayload(
+    int conversationId,
+    Map<String, dynamic> data, {
+    required bool pinned,
+  }) {
+    final rawMessageId = data['id'] ?? data['messageId'];
+    final messageId = rawMessageId is int
+        ? rawMessageId
+        : int.tryParse(rawMessageId?.toString() ?? '');
+    if (messageId == null) return;
+    final list = _messagesByConversation[conversationId];
+    if (list == null) return;
+    final index = list.indexWhere((m) => m.id == messageId);
+    if (index == -1) return;
+
+    final current = list[index];
+    final applied = pinned
+        ? current.copyWith(
+            pinned: true,
+            pinnedAt: parseUtcTimestamp(data['pinnedAt']) ?? DateTime.now(),
+            pinExpiresAt: parseUtcTimestamp(data['pinExpiresAt']),
+            pinDuration: data['pinDuration'] != null
+                ? PinDuration.fromApi(data['pinDuration']?.toString())
+                : current.pinDuration,
+            pinnedByUserId: data['pinnedByUserId'] is int
+                ? data['pinnedByUserId'] as int
+                : current.pinnedByUserId,
+          )
+        : current.copyWith(clearPin: true);
+    list[index] = applied;
+    _syncPinnedListEntry(conversationId, applied);
+    _schedulePinExpiry(applied);
+    notifyListeners();
   }
 
   /// Prefers the event's own `conversationId`; falls back to scanning

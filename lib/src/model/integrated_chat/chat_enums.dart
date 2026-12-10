@@ -172,3 +172,39 @@ String? cleanNullableUrl(dynamic value) {
   if (text.isEmpty || text.toLowerCase() == 'null') return null;
   return text;
 }
+
+/// Every chat timestamp field (createdAt, editedAt, pinnedAt, starredAt,
+/// reactedAt, lastSeenAt, etc.) the backend sends is UTC ISO-8601, meant to
+/// carry a trailing 'Z' (`yyyy-MM-dd'T'HH:mm:ss.SSS'Z'`). Always goes
+/// through this instead of a bare `DateTime.tryParse` so every message
+/// bubble/timestamp shows the actual local send/receive time, not the raw
+/// UTC clock time.
+///
+/// If a particular response ever omits that trailing 'Z'/offset,
+/// `DateTime.tryParse` silently treats the value as already-local instead
+/// of UTC, and `.toLocal()` on that becomes a no-op — which is exactly how
+/// a raw UTC wall-clock value (e.g. "6:47 AM" shown for a message sent at
+/// the real local time of "12:17 PM") leaks straight through. Since the
+/// contract for every one of these fields is UTC regardless, re-interpret
+/// the parsed wall-clock components as UTC whenever the string itself
+/// didn't already mark them as such, before converting to local.
+DateTime? parseUtcTimestamp(dynamic value) {
+  if (value == null) return null;
+  final text = value.toString();
+  if (text.isEmpty) return null;
+  final parsed = DateTime.tryParse(text);
+  if (parsed == null) return null;
+  final utc = parsed.isUtc
+      ? parsed
+      : DateTime.utc(
+          parsed.year,
+          parsed.month,
+          parsed.day,
+          parsed.hour,
+          parsed.minute,
+          parsed.second,
+          parsed.millisecond,
+          parsed.microsecond,
+        );
+  return utc.toLocal();
+}

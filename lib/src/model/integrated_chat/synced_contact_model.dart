@@ -45,6 +45,43 @@ extension ContactRelationshipApi on ContactRelationship {
   }
 }
 
+/// A contact's latest work experience, as returned inside a `matches[]`
+/// entry's `latestExperience` object.
+class LatestExperience {
+  final String? role;
+  final String? companyName;
+
+  const LatestExperience({this.role, this.companyName});
+
+  factory LatestExperience.fromJson(Map<String, dynamic> json) =>
+      LatestExperience(
+        role: json['role']?.toString(),
+        companyName: json['companyName']?.toString(),
+      );
+
+  Map<String, dynamic> toJson() => {'role': role, 'companyName': companyName};
+}
+
+/// A contact's latest education, as returned inside a `matches[]` entry's
+/// `latestEducation` object.
+class LatestEducation {
+  final String? degreeSpc;
+  final String? university;
+
+  const LatestEducation({this.degreeSpc, this.university});
+
+  factory LatestEducation.fromJson(Map<String, dynamic> json) =>
+      LatestEducation(
+        degreeSpc: json['degreeSpc']?.toString(),
+        university: json['university']?.toString(),
+      );
+
+  Map<String, dynamic> toJson() => {
+    'degreeSpc': degreeSpc,
+    'university': university,
+  };
+}
+
 /// A device phonebook contact merged with its registration/relationship
 /// status on the backend. One instance per (contact, phone number) pair —
 /// a contact with two numbers yields two entries, matched independently.
@@ -65,6 +102,14 @@ class SyncedContact {
   final ContactRelationship relationship;
   final int? conversationId;
   final int? requestId;
+  final String? profileHeadline;
+  final LatestExperience? latestExperience;
+  final LatestEducation? latestEducation;
+  final String? city;
+  final String? state;
+  final int connectionCount;
+  final int mutualConnectionCount;
+  final String? gender;
 
   const SyncedContact({
     required this.deviceContactId,
@@ -79,6 +124,14 @@ class SyncedContact {
     this.relationship = ContactRelationship.notRegistered,
     this.conversationId,
     this.requestId,
+    this.profileHeadline,
+    this.latestExperience,
+    this.latestEducation,
+    this.city,
+    this.state,
+    this.connectionCount = 0,
+    this.mutualConnectionCount = 0,
+    this.gender,
   });
 
   /// The backend's matched name once registered, otherwise whatever the
@@ -120,6 +173,22 @@ class SyncedContact {
       ),
       conversationId: _asInt(json['conversationId']),
       requestId: _asInt(json['requestId']),
+      profileHeadline: json['profileHeadline']?.toString(),
+      latestExperience: json['latestExperience'] is Map
+          ? LatestExperience.fromJson(
+              json['latestExperience'] as Map<String, dynamic>,
+            )
+          : null,
+      latestEducation: json['latestEducation'] is Map
+          ? LatestEducation.fromJson(
+              json['latestEducation'] as Map<String, dynamic>,
+            )
+          : null,
+      city: json['city']?.toString(),
+      state: json['state']?.toString(),
+      connectionCount: _asInt(json['connectionCount']) ?? 0,
+      mutualConnectionCount: _asInt(json['mutualConnectionCount']) ?? 0,
+      gender: json['gender']?.toString(),
     );
   }
 
@@ -139,6 +208,22 @@ class SyncedContact {
       ),
       conversationId: _asInt(json['conversationId']),
       requestId: _asInt(json['requestId']),
+      profileHeadline: json['profileHeadline']?.toString(),
+      latestExperience: json['latestExperience'] is Map
+          ? LatestExperience.fromJson(
+              json['latestExperience'] as Map<String, dynamic>,
+            )
+          : null,
+      latestEducation: json['latestEducation'] is Map
+          ? LatestEducation.fromJson(
+              json['latestEducation'] as Map<String, dynamic>,
+            )
+          : null,
+      city: json['city']?.toString(),
+      state: json['state']?.toString(),
+      connectionCount: _asInt(json['connectionCount']) ?? 0,
+      mutualConnectionCount: _asInt(json['mutualConnectionCount']) ?? 0,
+      gender: json['gender']?.toString(),
     );
   }
 
@@ -155,6 +240,14 @@ class SyncedContact {
     'relationship': relationship.apiValue,
     'conversationId': conversationId,
     'requestId': requestId,
+    'profileHeadline': profileHeadline,
+    'latestExperience': latestExperience?.toJson(),
+    'latestEducation': latestEducation?.toJson(),
+    'city': city,
+    'state': state,
+    'connectionCount': connectionCount,
+    'mutualConnectionCount': mutualConnectionCount,
+    'gender': gender,
   };
 
   SyncedContact copyWith({

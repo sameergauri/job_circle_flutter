@@ -1,5 +1,6 @@
 import 'package:job_circle/src/model/integrated_chat/chat_conversation_model.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_enums.dart';
+import 'package:job_circle/src/model/integrated_chat/synced_contact_model.dart';
 
 /// One row of `GET /api/v1/chat/requests/incoming` — someone who sent the
 /// signed-in user a chat request that's still pending.
@@ -12,6 +13,14 @@ class IncomingChatRequest {
   final String? senderUsertype;
   final String? senderProfileImageUrl;
   final DateTime createdAt;
+  final String? gender;
+  final String? profileHeadline;
+  final LatestExperience? latestExperience;
+  final LatestEducation? latestEducation;
+  final String? city;
+  final String? state;
+  final int connectionCount;
+  final int mutualConnectionCount;
 
   const IncomingChatRequest({
     required this.requestId,
@@ -22,6 +31,14 @@ class IncomingChatRequest {
     this.senderUsertype,
     this.senderProfileImageUrl,
     required this.createdAt,
+    this.gender,
+    this.profileHeadline,
+    this.latestExperience,
+    this.latestEducation,
+    this.city,
+    this.state,
+    this.connectionCount = 0,
+    this.mutualConnectionCount = 0,
   });
 
   factory IncomingChatRequest.fromJson(Map<String, dynamic> json) {
@@ -33,9 +50,23 @@ class IncomingChatRequest {
       senderRole: json['senderRole']?.toString(),
       senderUsertype: json['senderUsertype']?.toString(),
       senderProfileImageUrl: cleanNullableUrl(json['senderProfileImageUrl']),
-      createdAt:
-          DateTime.tryParse(json['createdAt']?.toString() ?? '') ??
-          DateTime.now(),
+      createdAt: parseUtcTimestamp(json['createdAt']) ?? DateTime.now(),
+      gender: json['gender']?.toString(),
+      profileHeadline: json['profileHeadline']?.toString(),
+      latestExperience: json['latestExperience'] is Map
+          ? LatestExperience.fromJson(
+              json['latestExperience'] as Map<String, dynamic>,
+            )
+          : null,
+      latestEducation: json['latestEducation'] is Map
+          ? LatestEducation.fromJson(
+              json['latestEducation'] as Map<String, dynamic>,
+            )
+          : null,
+      city: json['city']?.toString(),
+      state: json['state']?.toString(),
+      connectionCount: _asInt(json['connectionCount']) ?? 0,
+      mutualConnectionCount: _asInt(json['mutualConnectionCount']) ?? 0,
     );
   }
 }

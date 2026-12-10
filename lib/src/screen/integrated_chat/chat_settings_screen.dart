@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:job_circle/custom_icon_url.dart';
 import 'package:job_circle/src/constants/colors.dart';
 import 'package:job_circle/src/screen/integrated_chat/quick_replies_screen.dart';
+import 'package:job_circle/src/widgets/custom_network_image.dart';
 import 'package:job_circle/src/widgets/text/custom_text.dart';
 
 /// Chat-scoped settings, opened from the chat inbox's 3-dot menu —
@@ -19,7 +21,7 @@ class ChatSettingsScreen extends StatelessWidget {
         elevation: 0,
         iconTheme: IconThemeData(color: colors.headingColor),
         title: customText(
-          title: 'Settings',
+          title: 'Message Settings',
           fontSize: 16,
           fontWeight: FontWeight.bold,
           color: colors.headingColor,
@@ -28,11 +30,23 @@ class ChatSettingsScreen extends StatelessWidget {
       body: ListView(
         children: [
           ListTile(
-            leading: Icon(Icons.bolt_rounded, color: colors.chatAccentColor),
+            leading: CircleAvatar(
+              backgroundColor: colors.appbarColor,
+              child: CustomNetworkImage(
+                imageUrl: CustomIconUrl.quickrepliesicon,
+                color: colors.chatAccentColor,
+                defaultIcon: Icons.bolt_outlined,
+              ),
+            ),
             title: customText(
-              title: 'Quick Reply',
+              title: 'Quick Replies',
               fontWeight: FontWeight.w600,
               color: colors.headingColor,
+            ),
+            subtitle: customText(
+              title: 'Manage your quick replies',
+              fontSize: 12,
+              color: colors.subTitleColor,
             ),
             trailing: Icon(Icons.chevron_right, color: colors.subTitleColor),
             onTap: () => Navigator.push(

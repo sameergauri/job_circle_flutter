@@ -1,3 +1,5 @@
+import 'package:job_circle/src/model/integrated_chat/chat_enums.dart';
+
 /// One emoji's aggregate on a message (e.g. 👍 reacted by 2 people).
 /// `reactedByMe` is parsed as-sent but the provider always recomputes it
 /// from `userIds.contains(currentUserId)` before storing — a socket
@@ -73,9 +75,7 @@ class LastReactionInfo {
           : int.tryParse(json['actorUserId']?.toString() ?? '') ?? 0,
       actorName: json['actorName']?.toString() ?? '',
       emoji: json['emoji']?.toString() ?? '',
-      reactedAt:
-          DateTime.tryParse(json['reactedAt']?.toString() ?? '') ??
-          DateTime.now(),
+      reactedAt: parseUtcTimestamp(json['reactedAt']) ?? DateTime.now(),
     );
   }
 
@@ -155,9 +155,7 @@ class MessageReactionEvent {
           ? json['targetMessageSenderId'] as int
           : int.tryParse(json['targetMessageSenderId']?.toString() ?? ''),
       targetMessageType: json['targetMessageType']?.toString(),
-      reactedAt:
-          DateTime.tryParse(json['reactedAt']?.toString() ?? '') ??
-          DateTime.now(),
+      reactedAt: parseUtcTimestamp(json['reactedAt']) ?? DateTime.now(),
       previewText: json['previewText']?.toString(),
       viewerUserId: json['viewerUserId'] is int
           ? json['viewerUserId'] as int

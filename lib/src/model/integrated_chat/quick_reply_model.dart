@@ -1,3 +1,5 @@
+import 'package:job_circle/src/model/integrated_chat/chat_enums.dart';
+
 /// A saved canned reply (`GET/POST/PATCH/DELETE
 /// /api/v1/chat/quick-replies`) — pure model/JSON, no business logic.
 class QuickReplyModel {
@@ -23,8 +25,8 @@ class QuickReplyModel {
       title: json['title'] ?? '',
       replyText: json['replyText'] ?? '',
       sortOrder: json['sortOrder'] is int ? json['sortOrder'] as int : 0,
-      createdAt: DateTime.tryParse(json['createdAt']?.toString() ?? ''),
-      updatedAt: DateTime.tryParse(json['updatedAt']?.toString() ?? ''),
+      createdAt: parseUtcTimestamp(json['createdAt']),
+      updatedAt: parseUtcTimestamp(json['updatedAt']),
     );
   }
 

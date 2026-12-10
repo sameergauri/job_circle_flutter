@@ -53,5 +53,7 @@
 		<string>Job Circle needs contacts access to find people you know who are already on the app and to let you start a chat with them.</string>
 		<key>NSLocationWhenInUseUsageDescription</key>
 		<string>Job Circle needs your location to let you share it in a chat.</string>
+		<key>NSCameraUsageDescription</key>
+		<string>Job Circle needs camera access to let you take and send a photo in a chat.</string>
 	</dict>
 </plist>
