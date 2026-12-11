@@ -295,6 +295,12 @@ class CustomIconUrl {
       'https://cdn-icons-png.flaticon.com/128/7073/7073707.png';
   static const quickrepliesicon =
       'https://cdn-icons-png.flaticon.com/128/18805/18805353.png';
+  static const replyicon =
+      'https://cdn-icons-png.flaticon.com/128/19029/19029375.png';
+  static const chatediticon =
+      'https://cdn-icons-png.flaticon.com/128/9528/9528463.png';
+  static const settingicon =
+      'https://cdn-icons-png.flaticon.com/128/19026/19026024.png';
 }
 
 class CustomAssetUrl {

@@ -1,9 +1,11 @@
 //ignore_for_file: todo
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:job_circle/custom_icon_url.dart';
 import 'package:job_circle/src/constants/colors.dart';
 import 'package:job_circle/src/screen/settings/settings_home_page.dart';
 import 'package:job_circle/src/services/navigation/navigation_services.dart';
+import 'package:job_circle/src/widgets/custom_network_image.dart';
 
 import '../../model/user_profile/user_model.dart';
 
@@ -74,9 +76,14 @@ class CustomAppBar extends StatelessWidget implements PreferredSizeWidget {
         IconButton(
           padding: EdgeInsets.zero,
           onPressed: () {
-            NavigationService.push(SettingHomePage(profile: data,));
+            NavigationService.push(SettingHomePage(profile: data));
           },
-          icon: Icon(Icons.settings, color: colors.subtitleTextColor),
+          icon: CustomNetworkImage(
+            imageUrl: CustomIconUrl.settingicon,
+            width: 30,
+            height: 30,
+            defaultIcon: Icons.settings,
+          ),
         ),
       ],
       /* actions: [  // TODO:: Resume Builder Integration

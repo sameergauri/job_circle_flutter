@@ -126,7 +126,8 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
         size: size,
       );
     }
-    final resolvedUrl = avatar.startsWith('http://') || avatar.startsWith('https://')
+    final resolvedUrl =
+        avatar.startsWith('http://') || avatar.startsWith('https://')
         ? avatar
         : "${GlobalConstants.Image_url}$avatar";
     return ClipOval(
@@ -159,7 +160,7 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
       return customText(
         title: headline,
         fontSize: 12,
-        color: colors.subTitleColor,
+        color: colors.headingColor,
         maxlines: 2,
         overflow: TextOverflow.ellipsis,
       );
@@ -172,7 +173,7 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
       return customText(
         title: text,
         fontSize: 12,
-        color: colors.subTitleColor,
+        color: colors.headingColor,
         maxlines: 2,
         overflow: TextOverflow.ellipsis,
       );
@@ -187,7 +188,7 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
       return customText(
         title: text,
         fontSize: 12,
-        color: colors.subTitleColor,
+        color: colors.headingColor,
         maxlines: 2,
         overflow: TextOverflow.ellipsis,
       );
@@ -260,7 +261,10 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
     return '${diff.inDays}d ago';
   }
 
-  Future<void> _respond(IncomingChatRequest request, {required bool accept}) async {
+  Future<void> _respond(
+    IncomingChatRequest request, {
+    required bool accept,
+  }) async {
     if (_busyRequestIds.contains(request.requestId)) return;
     setState(() => _busyRequestIds.add(request.requestId));
     final provider = context.read<IntegratedChatProvider>();
@@ -295,7 +299,11 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not ${accept ? 'accept' : 'cancel'} request: $e')),
+        SnackBar(
+          content: Text(
+            'Could not ${accept ? 'accept' : 'cancel'} request: $e',
+          ),
+        ),
       );
     } finally {
       if (mounted) setState(() => _busyRequestIds.remove(request.requestId));
@@ -303,7 +311,8 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
   }
 
   Widget _buildReceivedList(IntegratedChatProvider provider, AppColors colors) {
-    if (provider.isLoadingIncomingRequests && provider.incomingRequests.isEmpty) {
+    if (provider.isLoadingIncomingRequests &&
+        provider.incomingRequests.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
 
@@ -319,107 +328,134 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
     return RefreshIndicator(
       onRefresh: provider.loadIncomingRequests,
       child: ListView.separated(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              itemCount: provider.incomingRequests.length,
-              separatorBuilder: (_, _) => const Divider(height: 1),
-              itemBuilder: (context, index) {
-                final request = provider.incomingRequests[index];
-                final busy = _busyRequestIds.contains(request.requestId);
-                final bioLine = _bioLine(
-                  profileHeadline: request.profileHeadline,
-                  latestExperience: request.latestExperience,
-                  latestEducation: request.latestEducation,
-                  colors: colors,
-                );
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        itemCount: provider.incomingRequests.length,
+        separatorBuilder: (_, _) => const Divider(height: 1),
+        itemBuilder: (context, index) {
+          final request = provider.incomingRequests[index];
+          final busy = _busyRequestIds.contains(request.requestId);
+          final bioLine = _bioLine(
+            profileHeadline: request.profileHeadline,
+            latestExperience: request.latestExperience,
+            latestEducation: request.latestEducation,
+            colors: colors,
+          );
 
-                return Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                  child: Row(
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                CircleAvatar(
+                  radius: 24,
+                  backgroundColor: colors.darkBlue?.withValues(alpha: 0.15),
+                  child: _avatarContent(
+                    profileImageUrl: request.senderProfileImageUrl,
+                    gender: request.gender,
+                    label: request.senderName,
+                    colors: colors,
+                    size: 48,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      CircleAvatar(
-                        radius: 24,
-                        backgroundColor: colors.chatIconColor?.withValues(alpha: 0.15),
-                        child: _avatarContent(
-                          profileImageUrl: request.senderProfileImageUrl,
-                          gender: request.gender,
-                          label: request.senderName,
-                          colors: colors,
-                          size: 48,
-                        ),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          customText(
+                            title: request.senderName,
+                            fontWeight: FontWeight.bold,
+                            color: colors.headingColor,
+                            fontSize: 14,
+                          ),
+                          customText(
+                            title: _timeAgo(request.createdAt),
+                            fontSize: 11,
+                            color: colors.subTitleColor,
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            customText(
-                              title: request.senderName,
-                              fontWeight: FontWeight.w600,
-                              color: colors.headingColor,
-                            ),
-                            if (bioLine != null) ...[
-                              const SizedBox(height: 2),
-                              bioLine,
-                            ],
-                            const SizedBox(height: 2),
-                            customText(
-                              title: _timeAgo(request.createdAt),
-                              fontSize: 11,
-                              color: colors.subTitleColor,
-                            ),
-                            const SizedBox(height: 8),
-                            Align(
-                              alignment: Alignment.centerRight,
-                              child: busy
-                                  ? const SizedBox(
-                                      width: 20,
-                                      height: 20,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
+                      if (bioLine != null) ...[
+                        const SizedBox(height: 2),
+                        bioLine,
+                      ],
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: busy
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  InkWell(
+                                    onTap: () {
+                                      _respond(request, accept: true);
+                                    },
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 6,
+                                        horizontal: 12,
                                       ),
-                                    )
-                                  : Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        TextButton(
-                                          onPressed: () =>
-                                              _respond(request, accept: false),
-                                          child: customText(
-                                            title: 'Cancel',
-                                            color: colors.subTitleColor,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                        ElevatedButton(
-                                          onPressed: () =>
-                                              _respond(request, accept: true),
-                                          style: ElevatedButton.styleFrom(
-                                            backgroundColor:
-                                                colors.selectedNavTabColor,
-                                            shape: RoundedRectangleBorder(
-                                              borderRadius:
-                                                  BorderRadius.circular(8),
-                                            ),
-                                            elevation: 0,
-                                          ),
-                                          child: customText(
-                                            title: 'Accept',
-                                            color: colors.buttonTextColor,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                      ],
+                                      decoration: BoxDecoration(
+                                        color: colors.darkBlue,
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: customText(
+                                        title: "Accept",
+                                        fontSize: 14,
+                                        color: colors.buttonTextColor,
+                                        fontWeight: FontWeight.bold,
+                                      ),
                                     ),
-                            ),
-                          ],
-                        ),
+                                  ),
+                                  SizedBox(width: 8),
+                                  InkWell(
+                                    onTap: () {
+                                      _respond(request, accept: false);
+                                    },
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 6,
+                                        horizontal: 12,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        //color: colors.darkBlue,
+                                        border: Border.all(
+                                          color:
+                                              colors.headingColor ??
+                                              Colors.black,
+                                        ),
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: customText(
+                                        title: "Reject",
+                                        fontSize: 14,
+                                        color:
+                                            colors.headingColor ?? Colors.black,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
                       ),
                     ],
                   ),
-                );
-              },
+                ),
+              ],
             ),
+          );
+        },
+      ),
     );
   }
 
@@ -434,7 +470,7 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
         elevation: 0,
         iconTheme: IconThemeData(color: colors.headingColor),
         title: customText(
-          title: 'Chat Requests',
+          title: 'Invitation Manager',
           fontSize: 16,
           fontWeight: FontWeight.bold,
           color: colors.headingColor,
@@ -463,7 +499,10 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
                   fontSize: 14,
                   fontWeight: FontWeight.normal,
                 ),
-                tabs: const [Tab(text: 'Received'), Tab(text: 'Sent')],
+                tabs: const [
+                  Tab(text: 'Received'),
+                  Tab(text: 'Sent'),
+                ],
               ),
               Expanded(
                 child: TabBarView(

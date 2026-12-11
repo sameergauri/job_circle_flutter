@@ -274,6 +274,14 @@ class SyncedContact {
       relationship: relationship ?? this.relationship,
       conversationId: conversationId ?? this.conversationId,
       requestId: clearRequestId ? null : (requestId ?? this.requestId),
+      profileHeadline: profileHeadline,
+      latestExperience: latestExperience,
+      latestEducation: latestEducation,
+      city: city,
+      state: state,
+      connectionCount: connectionCount,
+      mutualConnectionCount: mutualConnectionCount,
+      gender: gender,
     );
   }
 }

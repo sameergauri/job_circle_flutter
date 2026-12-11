@@ -10,6 +10,29 @@ import 'package:job_circle/src/widgets/custom_network_image.dart';
 import 'package:job_circle/src/widgets/text/custom_text.dart';
 import 'package:provider/provider.dart';
 
+/// Capitalizes the first character the user types, regardless of keyboard
+/// capitalization hints (which some keyboards/hardware keyboards ignore).
+class _CapitalizeFirstLetterFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final text = newValue.text;
+    if (text.isEmpty) return newValue;
+    final capitalized = text[0].toUpperCase() + text.substring(1);
+    if (capitalized == text) return newValue;
+    final lengthDiff = capitalized.length - text.length;
+    return newValue.copyWith(
+      text: capitalized,
+      selection: newValue.selection.copyWith(
+        baseOffset: newValue.selection.baseOffset + lengthDiff,
+        extentOffset: newValue.selection.extentOffset + lengthDiff,
+      ),
+    );
+  }
+}
+
 /// Shared by the list screen's delete action and the edit sheet's own
 /// Delete button — same confirmation either way.
 Future<bool?> showDeleteQuickReplyDialog(
@@ -188,7 +211,7 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.bolt_outlined, size: 48, color: colors.chatAccentColor),
+            Icon(Icons.bolt_outlined, size: 48, color: colors.darkBlue),
             const SizedBox(height: 12),
             customText(
               title: isSearchResult
@@ -222,16 +245,12 @@ class _QuickReplyCard extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
         color: colors.bottomsheerCard1Color,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(8),
       ),
       child: ListTile(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
         onTap: onEdit,
-        leading: Icon(
-          Icons.flash_on_outlined,
-          size: 20,
-          color: colors.chatAccentColor,
-        ),
+        leading: Icon(Icons.bolt_outlined, size: 20, color: colors.darkBlue),
         title: customText(
           title: item.title,
           fontWeight: FontWeight.bold,
@@ -244,11 +263,11 @@ class _QuickReplyCard extends StatelessWidget {
           maxlines: 3,
           overflow: TextOverflow.ellipsis,
         ),
-        trailing: IconButton(
+        /* trailing: IconButton(
           tooltip: 'Delete',
           icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
           onPressed: onDelete,
-        ),
+        ), */
       ),
     );
   }
@@ -395,7 +414,10 @@ class _QuickReplyFormSheetState extends State<_QuickReplyFormSheet> {
                 maxLines: 1,
                 style: TextStyle(color: colors.headingColor),
                 validator: _validateTitle,
-                inputFormatters: [FilteringTextInputFormatter.deny('\n')],
+                inputFormatters: [
+                  FilteringTextInputFormatter.deny('\n'),
+                  _CapitalizeFirstLetterFormatter(),
+                ],
                 decoration: InputDecoration(
                   labelText: 'Heading / Title',
                   labelStyle: TextStyle(color: colors.subTitleColor),
@@ -416,6 +438,7 @@ class _QuickReplyFormSheetState extends State<_QuickReplyFormSheet> {
                 keyboardType: TextInputType.multiline,
                 style: TextStyle(color: colors.headingColor),
                 validator: _validateReplyText,
+                inputFormatters: [_CapitalizeFirstLetterFormatter()],
                 decoration: InputDecoration(
                   labelText: 'Reply Text',
                   alignLabelWithHint: true,

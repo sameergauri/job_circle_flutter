@@ -128,14 +128,43 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen>
   String _timeLabel(DateTime? dt) {
     if (dt == null) return '';
     final now = DateTime.now();
-    final sameDay =
-        dt.year == now.year && dt.month == now.month && dt.day == now.day;
-    if (sameDay) {
+    final today = DateTime(now.year, now.month, now.day);
+    final dateOnly = DateTime(dt.year, dt.month, dt.day);
+    final dayDiff = today.difference(dateOnly).inDays;
+
+    if (dayDiff == 0) {
       final hour = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
       final minute = dt.minute.toString().padLeft(2, '0');
       return '$hour:$minute ${dt.hour >= 12 ? 'PM' : 'AM'}';
     }
-    return '${dt.day.toString().padLeft(2, '0')}/${dt.month.toString().padLeft(2, '0')}/${dt.year}';
+    if (dayDiff == 1) return 'Yesterday';
+    if (dayDiff > 1 && dayDiff < 7) {
+      const weekdays = [
+        'Monday',
+        'Tuesday',
+        'Wednesday',
+        'Thursday',
+        'Friday',
+        'Saturday',
+        'Sunday',
+      ];
+      return weekdays[dt.weekday - 1];
+    }
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    return '${dt.day.toString().padLeft(2, '0')} ${months[dt.month - 1]} ${dt.year}';
   }
 
   String _previewLabel(ChatConversation c) {
@@ -504,6 +533,9 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen>
                     defaultIcon: Icons.favorite,
                     height: 22,
                     width: 22,
+                    color: _anySelectedFavorited(provider)
+                        ? Constants.darkBlue
+                        : colors.headingColor,
                   ),
                   onPressed: _bulkFavoriteToggle,
                 ),
@@ -791,13 +823,13 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen>
                                 vertical: 2,
                               ),
                               decoration: BoxDecoration(
-                                color: colors.chatAccentColor,
+                                color: colors.selectedNavTabColor,
                                 borderRadius: BorderRadius.circular(10),
                               ),
                               child: customText(
                                 title: '${conversation.unreadCount}',
                                 fontSize: 11,
-                                color: Colors.white,
+                                color: colors.buttonTextColor,
                               ),
                             ),
                         ],

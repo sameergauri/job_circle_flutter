@@ -611,8 +611,21 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
         size: _pageSize,
       );
       final existing = _messagesByConversation[conversationId] ?? [];
+      // Offset-based pagination can re-return a message already in
+      // [existing] if a new one arrived between pages and shifted the
+      // offsets — drop those instead of rendering the same message
+      // twice (two widgets would then share that message's cached
+      // GlobalKey, which crashes with "Multiple widgets used the same
+      // GlobalKey").
+      final newOnly = page.where(
+        (f) => !existing.any(
+          (e) =>
+              (f.id != null && f.id == e.id) ||
+              f.clientMessageId == e.clientMessageId,
+        ),
+      );
       _messagesByConversation[conversationId] = [
-        ...page.reversed,
+        ...newOnly.toList().reversed,
         ...existing,
       ];
       _hasMoreMessages[conversationId] = page.length == _pageSize;
@@ -1111,19 +1124,50 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
   }
 
   /// `MESSAGE_DELETED` socket event. `deletedForEveryone: true` keeps the
-  /// bubble on both sides showing "This message was deleted" (handled by
-  /// [_applyIncomingMessage] via the normal replace-by-id path, since the
-  /// payload is a full `MessageResponseDTO` with `deleted`/`deletedForEveryone`
-  /// already set). `deletedForEveryone: false` is a "for me" delete —
-  /// removes the message from the local list entirely instead.
+  /// bubble on both sides showing "This message was deleted".
+  /// `deletedForEveryone: false` is a "for me" delete — removes the
+  /// message from the local list entirely instead.
   void _handleMessageDeletedEvent(Map<String, dynamic> data) {
     final forEveryone = data['deletedForEveryone'] == true;
+    final rawId = data['id'] ?? data['messageId'];
+    final messageId = rawId is int ? rawId : int.tryParse(rawId?.toString() ?? '');
+    if (messageId == null) return;
+
     if (forEveryone) {
-      _applyIncomingMessage(ChatMessage.fromJson(data));
+      // Some backends broadcast this event as a minimal payload (just the
+      // id + the deleted flags), not the full MessageResponseDTO —
+      // rebuilding from the ALREADY-KNOWN local message (instead of
+      // trusting `ChatMessage.fromJson(data)` to carry a correct
+      // senderId/clientMessageId on its own) is what makes
+      // `_applyIncomingMessage` match it in place. Trusting an incomplete
+      // payload instead let it fail that match and get appended as a
+      // brand-new message — rendering as a second, wrong-side phantom
+      // "This message was deleted" bubble.
+      ChatMessage? previous;
+      for (final list in _messagesByConversation.values) {
+        final index = list.indexWhere((m) => m.id == messageId);
+        if (index != -1) {
+          previous = list[index];
+          break;
+        }
+      }
+      if (previous == null) return;
+      final deleted = ChatMessage(
+        id: previous.id,
+        clientMessageId: previous.clientMessageId,
+        conversationId: previous.conversationId,
+        senderId: previous.senderId,
+        messageType: previous.messageType,
+        status: previous.status,
+        createdAt: previous.createdAt,
+        deleted: true,
+        deletedForEveryone: true,
+        deletedAt: parseUtcTimestamp(data['deletedAt']) ?? DateTime.now(),
+      );
+      _applyIncomingMessage(deleted);
       return;
     }
-    final messageId = data['id'] ?? data['messageId'];
-    if (messageId is! int) return;
+
     for (final list in _messagesByConversation.values) {
       list.removeWhere((m) => m.id == messageId);
     }
@@ -1163,6 +1207,10 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
         conversationId: conversationId is int ? conversationId : null,
       );
       _persistContactCache();
+    } else {
+      // Not in our locally cached contacts — resync so My Circle picks
+      // them up without needing a manual pull-to-refresh.
+      unawaited(refreshContacts());
     }
     // Deliberately NOT upserted into the inbox list yet — an accepted
     // request's conversation only belongs in the inbox once a message is
@@ -1676,6 +1724,12 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
               clearRequestId: true,
             );
       _persistContactCache();
+    } else if (accept) {
+      // The request's sender isn't in our locally cached contacts (e.g.
+      // the New Chat screen was never opened/synced since they sent it) —
+      // a full resync picks them up as CONNECTED, instead of leaving My
+      // Circle stale until a manual pull-to-refresh.
+      unawaited(refreshContacts());
     }
     if (accept && result.conversation != null) {
       _upsertConversation(result.conversation!);

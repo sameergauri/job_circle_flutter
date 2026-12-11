@@ -14,6 +14,23 @@ import 'package:provider/provider.dart';
 
 enum _ContactsTab { circle, phone }
 
+/// Phone Contact tab avatar background shades — cycled by list position so
+/// consecutive tiles don't all look the same.
+const List<Color> _phoneAvatarColors = [
+  Color(0xFFE57373),
+  Color(0xFF64B5F6),
+  Color(0xFF81C784),
+  Color(0xFFFFB74D),
+  Color(0xFFBA68C8),
+  Color(0xFF4DB6AC),
+  Color(0xFFF06292),
+  Color(0xFF9575CD),
+  Color(0xFFA1887F),
+  Color(0xFF4DD0E1),
+  Color(0xFFDCE775),
+  Color(0xFFFF8A65),
+];
+
 /// Device contacts merged with their Job Circle registration status —
 /// start a chat with someone already connected, send/accept a request, or
 /// invite someone who isn't on the app yet. Backed by
@@ -319,14 +336,11 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen>
         : provider.phoneContacts;
     final List<SyncedContact> filtered;
     if (_isPhoneSearchQuery(_query)) {
-      if (tab == _ContactsTab.circle) {
-        filtered = const [];
-      } else {
-        final notRegisteredOnly = source
-            .where((c) => c.relationship == ContactRelationship.notRegistered)
-            .toList();
-        filtered = provider.searchContacts(notRegisteredOnly, _query);
-      }
+      // Number search: My Circle tab goes empty; Phone Contact searches
+      // across both its sections (On Job Circle + Invite to Job Circle).
+      filtered = tab == _ContactsTab.circle
+          ? const []
+          : provider.searchContacts(source, _query);
     } else {
       filtered = provider.searchContacts(source, _query);
     }
@@ -346,7 +360,14 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen>
             child: tab == _ContactsTab.circle
                 ? ListView(
                     children: filtered
-                        .map((c) => _contactTile(c, colors, showPhone: false))
+                        .map(
+                          (c) => _contactTile(
+                            c,
+                            colors,
+                            showPhone: false,
+                            showProfileMedia: true,
+                          ),
+                        )
                         .toList(),
                   )
                 : _buildPhoneContactList(filtered, colors),
@@ -523,15 +544,25 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen>
         .where((c) => c.relationship == ContactRelationship.notRegistered)
         .toList();
 
+    var avatarIndex = 0;
     return ListView(
       children: [
         if (registered.isNotEmpty) ...[
           _sectionHeader('Add to MyCircle', colors),
-          ...registered.map((c) => _contactTile(c, colors, showPhone: false)),
+          ...registered.map(
+            (c) => _contactTile(
+              c,
+              colors,
+              showPhone: false,
+              avatarColorIndex: avatarIndex++,
+            ),
+          ),
         ],
         if (notRegistered.isNotEmpty) ...[
           _sectionHeader('Invite to Job Circle', colors),
-          ...notRegistered.map((c) => _contactTile(c, colors)),
+          ...notRegistered.map(
+            (c) => _contactTile(c, colors, avatarColorIndex: avatarIndex++),
+          ),
         ],
         const SizedBox(height: 16),
       ],
@@ -548,8 +579,8 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen>
     ),
   );
 
-  Widget _avatarInitial(SyncedContact contact, AppColors colors) => customText(
-    title: contact.label.isNotEmpty ? contact.label[0].toUpperCase() : '?',
+  Widget _avatarInitial(String label, AppColors colors) => customText(
+    title: label.isNotEmpty ? label[0].toUpperCase() : '?',
     color: colors.chatIconColor,
     fontWeight: FontWeight.bold,
   );
@@ -560,22 +591,26 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen>
   Widget _genderFallbackAvatar(SyncedContact contact, AppColors colors) {
     final gender = contact.gender?.toLowerCase();
     if (gender == 'male') {
-      return Image(
-        image: const AssetImage(CustomAssetUrl.maleicon),
-        width: 40,
-        height: 40,
-        fit: BoxFit.cover,
+      return ClipOval(
+        child: Image(
+          image: const AssetImage(CustomAssetUrl.maleicon),
+          width: 40,
+          height: 40,
+          fit: BoxFit.cover,
+        ),
       );
     }
     if (gender == 'female') {
-      return Image(
-        image: const AssetImage(CustomAssetUrl.femalicon),
-        width: 40,
-        height: 40,
-        fit: BoxFit.cover,
+      return ClipOval(
+        child: Image(
+          image: const AssetImage(CustomAssetUrl.femalicon),
+          width: 40,
+          height: 40,
+          fit: BoxFit.cover,
+        ),
       );
     }
-    return _avatarInitial(contact, colors);
+    return _avatarInitial(contact.label, colors);
   }
 
   Widget _circleAvatarContent(SyncedContact contact, AppColors colors) {
@@ -651,17 +686,29 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen>
     AppColors colors, {
     bool showPhone = true,
     bool showProfileMedia = false,
+    int avatarColorIndex = 0,
   }) {
     final busy = _busyNumbers.contains(contact.normalizedPhone);
+    // My Circle shows the JobCircle name (contact.label); Phone Contact
+    // (both the "On Job Circle" and "Invite to Job Circle" sections)
+    // shows the name exactly as saved in the device's own phonebook.
+    final displayName = showProfileMedia
+        ? contact.label
+        : (contact.displayName.isNotEmpty
+              ? contact.displayName
+              : contact.label);
     return ListTile(
       leading: CircleAvatar(
-        backgroundColor: colors.chatIconColor?.withValues(alpha: 0.15),
+        backgroundColor: showProfileMedia
+            ? colors.chatIconColor?.withValues(alpha: 0.15)
+            : _phoneAvatarColors[avatarColorIndex % _phoneAvatarColors.length]
+                  .withValues(alpha: 0.25),
         child: showProfileMedia
             ? _circleAvatarContent(contact, colors)
-            : _avatarInitial(contact, colors),
+            : _avatarInitial(displayName, colors),
       ),
       title: customText(
-        title: contact.label,
+        title: displayName,
         fontWeight: FontWeight.w600,
         color: colors.headingColor,
       ),

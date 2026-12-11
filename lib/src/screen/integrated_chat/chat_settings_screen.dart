@@ -30,13 +30,12 @@ class ChatSettingsScreen extends StatelessWidget {
       body: ListView(
         children: [
           ListTile(
-            leading: CircleAvatar(
-              backgroundColor: colors.appbarColor,
-              child: CustomNetworkImage(
-                imageUrl: CustomIconUrl.quickrepliesicon,
-                color: colors.chatAccentColor,
-                defaultIcon: Icons.bolt_outlined,
-              ),
+            leading: CustomNetworkImage(
+              imageUrl: CustomIconUrl.quickrepliesicon,
+              color: colors.darkBlue,
+              defaultIcon: Icons.bolt_outlined,
+              height: 35,
+              width: 35,
             ),
             title: customText(
               title: 'Quick Replies',
@@ -48,7 +47,7 @@ class ChatSettingsScreen extends StatelessWidget {
               fontSize: 12,
               color: colors.subTitleColor,
             ),
-            trailing: Icon(Icons.chevron_right, color: colors.subTitleColor),
+            // trailing: Icon(Icons.chevron_right, color: colors.subTitleColor),
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(builder: (_) => const QuickRepliesScreen()),
