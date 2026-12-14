@@ -8,6 +8,7 @@ import 'package:job_circle/global.dart';
 import 'package:job_circle/src/constants/enum.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_conversation_model.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_enums.dart';
+import 'package:job_circle/src/model/integrated_chat/chat_label_model.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_media_upload_model.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_message_model.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_message_reaction_model.dart';
@@ -49,6 +50,41 @@ class ChatPinLimitExceededException implements Exception {
 class ChatQuickReplyLimitExceededException implements Exception {
   @override
   String toString() => 'You can save up to 100 quick replies only';
+}
+
+/// Thrown by every custom-chat-label call in this service on any of the
+/// backend's documented label error codes (`CHAT_VALIDATION_FAILED`,
+/// `CHAT_LABEL_NAME_RESERVED`, `CHAT_LABEL_LIMIT_EXCEEDED`,
+/// `CHAT_FORBIDDEN`, `CHAT_CONVERSATION_NOT_FOUND`, `CHAT_LABEL_NOT_FOUND`,
+/// `CHAT_LABEL_ALREADY_EXISTS`) so the UI can show one clean message
+/// instead of a raw status/body dump.
+class ChatLabelException implements Exception {
+  final String code;
+  final String message;
+
+  ChatLabelException(this.code, this.message);
+
+  factory ChatLabelException.fromResponseBody(String body) {
+    const messages = {
+      'CHAT_VALIDATION_FAILED':
+          'Label name must be 1-60 characters on a single line',
+      'CHAT_LABEL_NAME_RESERVED': '"All", "Unread" and "Favourite" are reserved names',
+      'CHAT_LABEL_LIMIT_EXCEEDED': 'You can create up to 50 labels only',
+      'CHAT_FORBIDDEN': 'You don\'t have permission to do that',
+      'CHAT_CONVERSATION_NOT_FOUND': 'One of the selected chats no longer exists',
+      'CHAT_LABEL_NOT_FOUND': 'This label no longer exists',
+      'CHAT_LABEL_ALREADY_EXISTS': 'A label with this name already exists',
+    };
+    for (final entry in messages.entries) {
+      if (body.contains(entry.key)) {
+        return ChatLabelException(entry.key, entry.value);
+      }
+    }
+    return ChatLabelException('CHAT_LABEL_ERROR', 'Could not save label changes');
+  }
+
+  @override
+  String toString() => message;
 }
 
 /// Thrown by [IntegratedChatApiService.withdrawChatRequest] on a 409
@@ -1163,5 +1199,162 @@ class IntegratedChatApiService {
     throw Exception(
       'Failed to delete quick reply. Status: ${response.statusCode}, Body: ${response.body}',
     );
+  }
+
+  // ---- Custom chat labels ----
+
+  /// `GET /api/v1/chat/labels` — ordered `sortOrder ASC, createdAt ASC, id ASC`.
+  static Future<List<ChatLabel>> fetchLabels() async {
+    final response = await _sendWithRefresh(
+      () => http
+          .get(
+            Uri.parse(GlobalConstants.integratedChatLabelsUrl),
+            headers: _authHeaders(extra: {'Accept': '*/*'}),
+          )
+          .timeout(_kRestTimeout),
+    );
+    if (response.statusCode == 200) {
+      final decoded = _unwrap(response);
+      final list = _extractList(decoded['resultData'] ?? decoded['data']);
+      return list
+          .map((e) => ChatLabel.fromJson(e as Map<String, dynamic>))
+          .toList();
+    }
+    throw Exception(
+      'Failed to load labels. Status: ${response.statusCode}, Body: ${response.body}',
+    );
+  }
+
+  /// `POST /api/v1/chat/labels`. Throws [ChatLabelException] on any of the
+  /// backend's documented validation/limit/duplicate error codes.
+  static Future<ChatLabel> createLabel({
+    required String name,
+    List<int>? conversationIds,
+  }) async {
+    final response = await _sendWithRefresh(
+      () => http
+          .post(
+            Uri.parse(GlobalConstants.integratedChatLabelsUrl),
+            headers: _authHeaders(
+              extra: {'Content-Type': 'application/json', 'Accept': '*/*'},
+            ),
+            body: jsonEncode({
+              'name': name,
+              'conversationIds': conversationIds ?? [],
+            }),
+          )
+          .timeout(_kRestTimeout),
+    );
+    if (response.statusCode == 200 || response.statusCode == 201) {
+      final decoded = _unwrap(response);
+      final data = decoded['resultData'] ?? decoded['data'] ?? decoded;
+      return ChatLabel.fromJson(data as Map<String, dynamic>);
+    }
+    throw ChatLabelException.fromResponseBody(response.body);
+  }
+
+  /// `PATCH /api/v1/chat/labels/{labelId}` — renames a label (the Edit
+  /// Label sheet's name field). Throws [ChatLabelException] on any of the
+  /// backend's documented validation/duplicate error codes.
+  static Future<ChatLabel> renameLabel({
+    required int labelId,
+    required String name,
+  }) async {
+    final uri = Uri.parse('${GlobalConstants.integratedChatLabelUrl}$labelId');
+    final response = await _sendWithRefresh(
+      () => http
+          .patch(
+            uri,
+            headers: _authHeaders(
+              extra: {'Content-Type': 'application/json', 'Accept': '*/*'},
+            ),
+            body: jsonEncode({'name': name}),
+          )
+          .timeout(_kRestTimeout),
+    );
+    if (response.statusCode == 200) {
+      final decoded = _unwrap(response);
+      final data = decoded['resultData'] ?? decoded['data'] ?? decoded;
+      return ChatLabel.fromJson(data as Map<String, dynamic>);
+    }
+    throw ChatLabelException.fromResponseBody(response.body);
+  }
+
+  /// `PUT /api/v1/chat/conversations/{conversationId}/labels` — sets the
+  /// exact label set for one chat (the "Choose label" sheet's single-chat
+  /// path). Returns the full, refreshed label list to replace locally.
+  static Future<ChatLabelAssignmentResponse> setConversationLabels({
+    required int conversationId,
+    required List<int> labelIds,
+  }) async {
+    final uri = Uri.parse(
+      '${GlobalConstants.integratedChatConversationUrl}$conversationId/labels',
+    );
+    final response = await _sendWithRefresh(
+      () => http
+          .put(
+            uri,
+            headers: _authHeaders(
+              extra: {'Content-Type': 'application/json', 'Accept': '*/*'},
+            ),
+            body: jsonEncode({'labelIds': labelIds}),
+          )
+          .timeout(_kRestTimeout),
+    );
+    if (response.statusCode == 200) {
+      final decoded = _unwrap(response);
+      final data = decoded['resultData'] ?? decoded['data'] ?? decoded;
+      return ChatLabelAssignmentResponse.fromJson(data as Map<String, dynamic>);
+    }
+    throw ChatLabelException.fromResponseBody(response.body);
+  }
+
+  /// `PUT /api/v1/chat/labels/assignments` — bulk add/remove labels across
+  /// multiple chats at once (the "Choose label" sheet's multi-select path).
+  static Future<ChatLabelBulkAssignmentResponse> bulkAssignLabels({
+    required List<int> conversationIds,
+    List<int> addLabelIds = const [],
+    List<int> removeLabelIds = const [],
+  }) async {
+    final response = await _sendWithRefresh(
+      () => http
+          .put(
+            Uri.parse(GlobalConstants.integratedChatLabelAssignmentsUrl),
+            headers: _authHeaders(
+              extra: {'Content-Type': 'application/json', 'Accept': '*/*'},
+            ),
+            body: jsonEncode({
+              'conversationIds': conversationIds,
+              'addLabelIds': addLabelIds,
+              'removeLabelIds': removeLabelIds,
+            }),
+          )
+          .timeout(_kRestTimeout),
+    );
+    if (response.statusCode == 200) {
+      final decoded = _unwrap(response);
+      final data = decoded['resultData'] ?? decoded['data'] ?? decoded;
+      return ChatLabelBulkAssignmentResponse.fromJson(
+        data as Map<String, dynamic>,
+      );
+    }
+    throw ChatLabelException.fromResponseBody(response.body);
+  }
+
+  /// `DELETE /api/v1/chat/labels/{labelId}` — unlinks every conversation
+  /// from the label without touching any conversation or message.
+  static Future<ChatLabelDeleteResponse> deleteLabel(int labelId) async {
+    final uri = Uri.parse('${GlobalConstants.integratedChatLabelUrl}$labelId');
+    final response = await _sendWithRefresh(
+      () => http
+          .delete(uri, headers: _authHeaders(extra: {'Accept': '*/*'}))
+          .timeout(_kRestTimeout),
+    );
+    if (response.statusCode == 200) {
+      final decoded = _unwrap(response);
+      final data = decoded['resultData'] ?? decoded['data'] ?? decoded;
+      return ChatLabelDeleteResponse.fromJson(data as Map<String, dynamic>);
+    }
+    throw ChatLabelException.fromResponseBody(response.body);
   }
 }

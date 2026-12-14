@@ -8,6 +8,7 @@ import 'package:geolocator/geolocator.dart' show Position;
 import 'package:job_circle/src/constants/enum.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_conversation_model.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_enums.dart';
+import 'package:job_circle/src/model/integrated_chat/chat_label_model.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_message_metadata.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_message_model.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_message_reaction_model.dart';
@@ -137,6 +138,16 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
   String? _quickReplyError;
   String? get quickReplyError => _quickReplyError;
 
+  // ---- Custom chat labels (lists) ----
+  List<ChatLabel> _labels = [];
+  List<ChatLabel> get labels => _labels;
+
+  bool _isLoadingLabels = false;
+  bool get isLoadingLabels => _isLoadingLabels;
+
+  bool _isSavingLabel = false;
+  bool get isSavingLabel => _isSavingLabel;
+
   /// The open conversation's other participant — remembered (not just
   /// passed through transiently) so a socket reconnect can re-subscribe
   /// `/topic/presence.{id}` for whoever is still on screen.
@@ -246,6 +257,7 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
   Future<void> init() async {
     if (_initialized) {
       await loadConversations();
+      unawaited(loadLabels());
       return;
     }
     _initialized = true;
@@ -273,6 +285,7 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
 
     await loadConversations();
     unawaited(loadIncomingRequests());
+    unawaited(loadLabels());
   }
 
   /// Lightweight alternative to [init] for screens that only need the
@@ -326,6 +339,7 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
     _socket.reconnectIfNeeded();
+    unawaited(loadLabels());
     if (_openConversationId != null) {
       loadInitialMessages(_openConversationId!);
     }
@@ -2764,6 +2778,187 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
   Future<void> deleteQuickReply(int id) async {
     await IntegratedChatApiService.deleteQuickReply(id);
     _quickReplies.removeWhere((r) => r.id == id);
+    notifyListeners();
+  }
+
+  // ---- Custom chat labels (lists) ----
+
+  ChatLabel? labelById(int id) {
+    for (final l in _labels) {
+      if (l.id == id) return l;
+    }
+    return null;
+  }
+
+  void _sortLabels() {
+    _labels.sort((a, b) {
+      final bySortOrder = a.sortOrder.compareTo(b.sortOrder);
+      if (bySortOrder != 0) return bySortOrder;
+      final byCreatedAt = (a.createdAt ?? DateTime(0)).compareTo(
+        b.createdAt ?? DateTime(0),
+      );
+      if (byCreatedAt != 0) return byCreatedAt;
+      return a.id.compareTo(b.id);
+    });
+  }
+
+  /// Called on chat list load / app resume — no socket event exists for
+  /// labels, so this is the only way the client ever learns about a label
+  /// created/renamed/deleted from elsewhere. Fails silently: labels are an
+  /// enhancement on top of the inbox, not essential to it, so the built-in
+  /// All/Unread/Favourite tabs must keep working even if this call fails.
+  Future<void> loadLabels() async {
+    _isLoadingLabels = true;
+    notifyListeners();
+    try {
+      _labels = await IntegratedChatApiService.fetchLabels();
+      _sortLabels();
+    } catch (_) {
+      // Intentionally swallowed — see doc comment above.
+    } finally {
+      _isLoadingLabels = false;
+      notifyListeners();
+    }
+  }
+
+  /// Conversations from [source] that belong to [label] — drives a custom
+  /// label tab's filtered list on [IntegratedChatListScreen].
+  List<ChatConversation> conversationsForLabel(
+    ChatLabel label,
+    List<ChatConversation> source,
+  ) {
+    return source.where((c) => label.conversationIds.contains(c.id)).toList();
+  }
+
+  /// Throws [ChatLabelException] on any backend validation/limit/duplicate
+  /// error — left uncaught so the caller can show that exact message.
+  Future<ChatLabel> createLabel({
+    required String name,
+    List<int> conversationIds = const [],
+  }) async {
+    _isSavingLabel = true;
+    notifyListeners();
+    try {
+      final created = await IntegratedChatApiService.createLabel(
+        name: name.trim(),
+        conversationIds: conversationIds,
+      );
+      _labels = [..._labels, created];
+      _sortLabels();
+      return created;
+    } finally {
+      _isSavingLabel = false;
+      notifyListeners();
+    }
+  }
+
+  /// Sets the exact label set for one chat (the "Choose label" sheet's
+  /// single-chat path) — replaces the local label list with the backend's
+  /// fresh copy per the sync rule.
+  Future<void> setConversationLabels({
+    required int conversationId,
+    required List<int> labelIds,
+  }) async {
+    _isSavingLabel = true;
+    notifyListeners();
+    try {
+      final response = await IntegratedChatApiService.setConversationLabels(
+        conversationId: conversationId,
+        labelIds: labelIds,
+      );
+      _labels = response.labels;
+      _sortLabels();
+    } finally {
+      _isSavingLabel = false;
+      notifyListeners();
+    }
+  }
+
+  /// Bulk add/remove labels across multiple chats at once (the "Choose
+  /// label" sheet's multi-select path).
+  Future<void> bulkAssignLabels({
+    required List<int> conversationIds,
+    List<int> addLabelIds = const [],
+    List<int> removeLabelIds = const [],
+  }) async {
+    _isSavingLabel = true;
+    notifyListeners();
+    try {
+      final response = await IntegratedChatApiService.bulkAssignLabels(
+        conversationIds: conversationIds,
+        addLabelIds: addLabelIds,
+        removeLabelIds: removeLabelIds,
+      );
+      _labels = response.labels;
+      _sortLabels();
+    } finally {
+      _isSavingLabel = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _renameLabel(int labelId, String name) async {
+    final renamed = await IntegratedChatApiService.renameLabel(
+      labelId: labelId,
+      name: name,
+    );
+    final index = _labels.indexWhere((l) => l.id == labelId);
+    if (index != -1) {
+      _labels[index] = renamed;
+    } else {
+      _labels = [..._labels, renamed];
+    }
+    _sortLabels();
+  }
+
+  /// Everything the Edit Label sheet's single ✓ (save) action needs in one
+  /// call: renames the label (only if [name] actually changed) and syncs
+  /// its membership — [addedConversationIds] get the label added,
+  /// [removedConversationIds] get it removed — via two bulk-assignment
+  /// calls (the backend's bulk endpoint applies one add/remove pair to one
+  /// conversationId set, so a rename that both adds and removes chats
+  /// needs the add and remove halves issued separately). Throws
+  /// [ChatLabelException] on any backend validation/duplicate error.
+  Future<void> saveLabelEdits({
+    required int labelId,
+    required String name,
+    required Set<int> addedConversationIds,
+    required Set<int> removedConversationIds,
+  }) async {
+    _isSavingLabel = true;
+    notifyListeners();
+    try {
+      final current = labelById(labelId);
+      if (current != null && name.trim() != current.name) {
+        await _renameLabel(labelId, name.trim());
+      }
+      if (addedConversationIds.isNotEmpty) {
+        final response = await IntegratedChatApiService.bulkAssignLabels(
+          conversationIds: addedConversationIds.toList(),
+          addLabelIds: [labelId],
+        );
+        _labels = response.labels;
+        _sortLabels();
+      }
+      if (removedConversationIds.isNotEmpty) {
+        final response = await IntegratedChatApiService.bulkAssignLabels(
+          conversationIds: removedConversationIds.toList(),
+          removeLabelIds: [labelId],
+        );
+        _labels = response.labels;
+        _sortLabels();
+      }
+    } finally {
+      _isSavingLabel = false;
+      notifyListeners();
+    }
+  }
+
+  /// Deletes the label (unlinking its chats without deleting them) and
+  /// removes its tab.
+  Future<void> deleteLabel(int labelId) async {
+    await IntegratedChatApiService.deleteLabel(labelId);
+    _labels.removeWhere((l) => l.id == labelId);
     notifyListeners();
   }
 

@@ -16,6 +16,7 @@ import 'package:job_circle/src/model/integrated_chat/chat_message_metadata.dart'
 import 'package:job_circle/src/model/integrated_chat/chat_message_model.dart';
 import 'package:job_circle/src/model/integrated_chat/quick_reply_model.dart';
 import 'package:job_circle/src/provider/integrated_chat/integrated_chat_provider.dart';
+import 'package:job_circle/src/screen/integrated_chat/chat_label_sheets.dart';
 import 'package:job_circle/src/screen/integrated_chat/contact_picker_screen.dart';
 import 'package:job_circle/src/screen/integrated_chat/forward_message_screen.dart';
 import 'package:job_circle/src/screen/integrated_chat/location_picker_screen.dart';
@@ -3480,6 +3481,11 @@ class _IntegratedChatDetailScreenState
                   }
                 }
                 break;
+              case 'add_to_label':
+                if (conversation != null) {
+                  showChooseLabelSheet(context, selectedChats: [conversation]);
+                }
+                break;
             }
           },
           itemBuilder: (context) => [
@@ -3505,6 +3511,13 @@ class _IntegratedChatDetailScreenState
               value: 'clear_chat',
               child: customText(
                 title: 'Clear Chat',
+                color: colors.headingColor,
+              ),
+            ),
+            PopupMenuItem(
+              value: 'add_to_label',
+              child: customText(
+                title: 'Add to label',
                 color: colors.headingColor,
               ),
             ),

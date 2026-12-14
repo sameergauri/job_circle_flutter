@@ -6,9 +6,12 @@ import 'package:job_circle/src/constants/colors.dart';
 import 'package:job_circle/src/constants/custom_snackbar.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_conversation_model.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_enums.dart';
+import 'package:job_circle/src/model/integrated_chat/chat_label_model.dart';
 import 'package:job_circle/src/provider/integrated_chat/integrated_chat_provider.dart';
+import 'package:job_circle/src/screen/integrated_chat/chat_label_sheets.dart';
 import 'package:job_circle/src/screen/integrated_chat/chat_settings_screen.dart';
 import 'package:job_circle/src/screen/integrated_chat/integrated_chat_detail_screen.dart';
+import 'package:job_circle/src/screen/integrated_chat/manage_label_screen.dart';
 import 'package:job_circle/src/screen/integrated_chat/new_chat_contacts_screen.dart';
 import 'package:job_circle/src/screen/integrated_chat/starred_messages_screen.dart';
 import 'package:job_circle/src/services/integrated_chat/integrated_chat_api_service.dart';
@@ -17,6 +20,34 @@ import 'package:job_circle/src/widgets/text/custom_text.dart';
 import 'package:provider/provider.dart';
 
 enum _InboxTab { all, unread, favorites }
+
+/// A tab on the inbox screen — either one of the 3 built-ins or a custom
+/// label (from [IntegratedChatProvider.labels]). Wrapping both in one type
+/// lets the existing TabController/TabBarView plumbing treat label tabs
+/// exactly like the built-in ones.
+class _ChatTab {
+  final _InboxTab? builtin;
+  final ChatLabel? label;
+
+  const _ChatTab.builtin(_InboxTab tab) : builtin = tab, label = null;
+
+  _ChatTab.label(ChatLabel value) : builtin = null, label = value;
+
+  bool get isCustomLabel => label != null;
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! _ChatTab) return false;
+    if (builtin != null || other.builtin != null) {
+      return builtin == other.builtin;
+    }
+    return label!.id == other.label!.id;
+  }
+
+  @override
+  int get hashCode => builtin?.hashCode ?? Object.hash('label', label!.id);
+}
 
 class IntegratedChatListScreen extends StatefulWidget {
   const IntegratedChatListScreen({super.key});
@@ -29,14 +60,14 @@ class IntegratedChatListScreen extends StatefulWidget {
 class _IntegratedChatListScreenState extends State<IntegratedChatListScreen>
     with TickerProviderStateMixin {
   Timer? _refreshTimer;
-  _InboxTab _activeTab = _InboxTab.all;
+  _ChatTab _activeTab = const _ChatTab.builtin(_InboxTab.all);
   bool _isSearching = false;
   final _searchController = TextEditingController();
   String _query = '';
 
-  // ---- Swipeable tabs (All / Unread / Favorites) ----
+  // ---- Swipeable tabs (All / Unread / Favorites / custom labels) ----
   TabController? _tabController;
-  List<_InboxTab> _tabKeys = const [_InboxTab.all];
+  List<_ChatTab> _tabKeys = const [_ChatTab.builtin(_InboxTab.all)];
 
   // ---- WhatsApp-style multi-select (long-press) ----
   final Set<int> _selectedIds = {};
@@ -67,8 +98,9 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen>
     super.dispose();
   }
 
-  String _tabLabel(_InboxTab tab) {
-    switch (tab) {
+  String _tabLabel(_ChatTab tab) {
+    if (tab.label != null) return tab.label!.name;
+    switch (tab.builtin!) {
       case _InboxTab.unread:
         return 'Unread';
       case _InboxTab.favorites:
@@ -79,10 +111,14 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen>
   }
 
   List<ChatConversation> _filterForTab(
-    _InboxTab tab,
+    _ChatTab tab,
     List<ChatConversation> source,
+    IntegratedChatProvider provider,
   ) {
-    switch (tab) {
+    if (tab.label != null) {
+      return provider.conversationsForLabel(tab.label!, source);
+    }
+    switch (tab.builtin!) {
       case _InboxTab.unread:
         return source.where((c) => c.unreadCount > 0).toList();
       case _InboxTab.favorites:
@@ -93,11 +129,11 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen>
   }
 
   /// Recreates [_tabController] only when the set of available tabs
-  /// actually changed (e.g. the Unread badge just cleared) — keeps
-  /// whichever tab was active if it's still available, falling back to
-  /// "All" otherwise. Lets `TabBar`/`TabBarView` swipe between tabs
-  /// instead of the old manual tap-only underline.
-  void _syncTabController(List<_InboxTab> keys) {
+  /// actually changed (e.g. the Unread badge just cleared, or a label was
+  /// created/deleted) — keeps whichever tab was active if it's still
+  /// available, falling back to "All" otherwise. Lets `TabBar`/`TabBarView`
+  /// swipe between tabs instead of the old manual tap-only underline.
+  void _syncTabController(List<_ChatTab> keys) {
     if (_tabController != null && _listEqualsInOrder(_tabKeys, keys)) return;
     final previousTab = _activeTab;
     _tabKeys = keys;
@@ -117,7 +153,7 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen>
     _activeTab = keys[_tabController!.index];
   }
 
-  bool _listEqualsInOrder(List<_InboxTab> a, List<_InboxTab> b) {
+  bool _listEqualsInOrder(List<_ChatTab> a, List<_ChatTab> b) {
     if (a.length != b.length) return false;
     for (var i = 0; i < a.length; i++) {
       if (a[i] != b[i]) return false;
@@ -209,6 +245,36 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen>
       case null:
         return null;
     }
+  }
+
+  /// Small colored "pill" per label this chat belongs to, shown right
+  /// below the inbox row's last-message line — like WhatsApp Business's
+  /// label chips. Each label keeps the same color everywhere via
+  /// [chatLabelColorFor].
+  Widget _labelChipsRow(List<ChatLabel> chatLabels) {
+    return Wrap(
+      spacing: 6,
+      runSpacing: 4,
+      children: chatLabels.map((label) {
+        final color = chatLabelColorFor(label.id);
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0.1),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.15),
+            borderRadius: BorderRadius.circular(6),
+            // border: Border.all(color: color, width: 1),
+          ),
+          child: customText(
+            title: label.name,
+            fontSize: 10,
+            fontWeight: FontWeight.w600,
+            color: color,
+            maxlines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        );
+      }).toList(),
+    );
   }
 
   void _toggleSearch() {
@@ -362,6 +428,93 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen>
     );
   }
 
+  Future<void> _openNewLabelSheet() async {
+    await showNewLabelSheet(context);
+  }
+
+  /// Long-pressing a custom label tab (never a built-in one) shows a
+  /// single "Delete" option right where the finger is.
+  Future<void> _handleLabelTabLongPress(
+    ChatLabel label,
+    Offset globalPosition,
+  ) async {
+    final colors = context.appColors;
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final selected = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        globalPosition & const Size(1, 1),
+        Offset.zero & overlay.size,
+      ),
+      color: colors.bottomsheetbgColor,
+      items: [
+        PopupMenuItem(
+          value: 'delete',
+          child: customText(
+            title: 'Delete',
+            color: Colors.redAccent,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
+    );
+    if (selected == 'delete') _confirmDeleteLabel(label);
+  }
+
+  /// On confirm, unlinks every chat from the label (none of them are
+  /// deleted) and removes its tab.
+  Future<void> _confirmDeleteLabel(ChatLabel label) async {
+    final colors = context.appColors;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: colors.bottomsheetbgColor,
+        title: customText(
+          title: 'Delete "${label.name}"?',
+          color: colors.headingColor,
+        ),
+        content: customText(
+          title:
+              'Chats in this label stay untouched — only the label itself is removed.',
+          color: colors.subTitleColor,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: customText(title: 'Cancel', color: colors.subTitleColor),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: customText(
+              title: 'Delete',
+              color: Colors.redAccent,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await context.read<IntegratedChatProvider>().deleteLabel(label.id);
+    } catch (_) {
+      CustomSnackbar.show('Could not delete label', true);
+    }
+  }
+
+  Future<void> _openChooseLabelForSelection(
+    IntegratedChatProvider provider,
+  ) async {
+    final chats = _selectedIds
+        .map((id) => _conversationById(provider, id))
+        .whereType<ChatConversation>()
+        .toList();
+    if (chats.isEmpty) return;
+    _clearSelection();
+    if (!mounted) return;
+    await showChooseLabelSheet(context, selectedChats: chats);
+  }
+
   void _handleMenuSelection(
     String value,
     IntegratedChatProvider provider,
@@ -442,17 +595,19 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen>
         ? provider.conversations
         : provider.searchConversations(_query, currentUserId: currentUserId);
 
-    final tabKeys = <_InboxTab>[
-      _InboxTab.all,
-      if (provider.hasUnreadConversations) _InboxTab.unread,
-      if (provider.hasFavoriteConversations) _InboxTab.favorites,
+    final tabKeys = <_ChatTab>[
+      const _ChatTab.builtin(_InboxTab.all),
+      if (provider.hasUnreadConversations)
+        const _ChatTab.builtin(_InboxTab.unread),
+      const _ChatTab.builtin(_InboxTab.favorites),
+      ...provider.labels.map((label) => _ChatTab.label(label)),
     ];
     _syncTabController(tabKeys);
 
     // The currently-active tab's filtered list — drives the AppBar/overflow
     // menu's selection logic the same way regardless of whether the tab got
     // there by a tap or a swipe.
-    final visible = _filterForTab(_activeTab, searchFiltered);
+    final visible = _filterForTab(_activeTab, searchFiltered, provider);
 
     return Scaffold(
       backgroundColor: colors.bgColor,
@@ -540,6 +695,17 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen>
                   onPressed: _bulkFavoriteToggle,
                 ),
                 IconButton(
+                  tooltip: 'Label',
+                  icon: CustomNetworkImage(
+                    imageUrl: CustomIconUrl.labelicon,
+                    defaultIcon: Icons.label_outline,
+                    height: 22,
+                    width: 22,
+                    color: colors.headingColor,
+                  ),
+                  onPressed: () => _openChooseLabelForSelection(provider),
+                ),
+                IconButton(
                   tooltip: 'Delete',
                   icon: CustomNetworkImage(
                     imageUrl: CustomIconUrl.chatDeleteIcon,
@@ -625,29 +791,54 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen>
 
           return Column(
             children: [
-              if (!_isSearching && !_isSelecting && tabKeys.length > 1)
-                TabBar(
-                  controller: _tabController,
-                  isScrollable: true,
-                  tabAlignment: TabAlignment.start,
-                  dividerColor: Colors.transparent,
-                  indicatorSize: TabBarIndicatorSize.label,
-                  indicatorColor: const Color(0xFFE53935),
-                  indicatorWeight: 2,
-                  labelColor: colors.headingColor,
-                  unselectedLabelColor: colors.subTitleColor,
-                  splashFactory: NoSplash.splashFactory,
-                  labelStyle: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold,
-                  ),
-                  unselectedLabelStyle: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.normal,
-                  ),
-                  tabs: tabKeys
-                      .map((tab) => Tab(text: _tabLabel(tab)))
-                      .toList(),
+              if (!_isSearching && !_isSelecting)
+                Row(
+                  children: [
+                    Expanded(
+                      child: tabKeys.length > 1
+                          ? TabBar(
+                              controller: _tabController,
+                              isScrollable: true,
+                              tabAlignment: TabAlignment.start,
+                              dividerColor: Colors.transparent,
+                              indicatorSize: TabBarIndicatorSize.label,
+                              indicatorColor: const Color(0xFFE53935),
+                              indicatorWeight: 2,
+                              labelColor: colors.headingColor,
+                              unselectedLabelColor: colors.subTitleColor,
+                              splashFactory: NoSplash.splashFactory,
+                              labelStyle: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.bold,
+                              ),
+                              unselectedLabelStyle: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.normal,
+                              ),
+                              tabs: tabKeys.map((tab) {
+                                if (tab.isCustomLabel) {
+                                  return Tab(
+                                    child: GestureDetector(
+                                      onLongPressStart: (details) =>
+                                          _handleLabelTabLongPress(
+                                            tab.label!,
+                                            details.globalPosition,
+                                          ),
+                                      child: Text(_tabLabel(tab)),
+                                    ),
+                                  );
+                                }
+                                return Tab(text: _tabLabel(tab));
+                              }).toList(),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                    IconButton(
+                      tooltip: 'New label',
+                      icon: Icon(Icons.add, color: colors.headingColor),
+                      onPressed: _openNewLabelSheet,
+                    ),
+                  ],
                 ),
               Expanded(
                 child: _isSearching
@@ -662,10 +853,11 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen>
                         children: tabKeys
                             .map(
                               (tab) => _conversationListView(
-                                _filterForTab(tab, searchFiltered),
+                                _filterForTab(tab, searchFiltered, provider),
                                 colors,
                                 provider,
                                 currentUserId,
+                                activeLabel: tab.label,
                               ),
                             )
                             .toList(),
@@ -678,70 +870,115 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen>
     );
   }
 
+  /// Centered "Manage {label}" link at the end of a custom label tab's
+  /// chat list (never shown on All/Unread/Favourite) — opens
+  /// [ManageLabelScreen] for that label.
+  Widget _manageLabelFooter(ChatLabel label, AppColors colors) {
+    return InkWell(
+      onTap: () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => ManageLabelScreen(labelId: label.id)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 18),
+        child: Center(
+          child: customText(
+            title: 'Manage ${label.name}',
+            color: colors.darkBlue ?? const Color(0xFF0D47A1),
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _conversationListView(
     List<ChatConversation> visible,
     AppColors colors,
     IntegratedChatProvider provider,
-    int currentUserId,
-  ) {
-    return visible.isEmpty
-        ? Center(
-            child: customText(
-              title: 'No conversations here',
-              color: colors.subTitleColor,
-            ),
-          )
-        : RefreshIndicator(
-            onRefresh: provider.loadConversations,
-            child: ListView.separated(
-              itemCount: visible.length,
-              separatorBuilder: (context, index) => SizedBox.shrink(),
-              itemBuilder: (context, index) {
-                final conversation = visible[index];
-                final title = conversation.displayTitle(currentUserId);
-                final avatar = conversation.displayAvatar(currentUserId);
-                final selected = _selectedIds.contains(conversation.id);
+    int currentUserId, {
+    ChatLabel? activeLabel,
+  }) {
+    if (visible.isEmpty && activeLabel == null) {
+      return Center(
+        child: customText(
+          title: 'No conversations here',
+          color: colors.subTitleColor,
+        ),
+      );
+    }
+    final showEmptyNotice = visible.isEmpty;
+    final itemCount =
+        (showEmptyNotice ? 1 : visible.length) + (activeLabel != null ? 1 : 0);
+    return RefreshIndicator(
+      onRefresh: provider.loadConversations,
+      child: ListView.separated(
+        itemCount: itemCount,
+        separatorBuilder: (context, index) => SizedBox.shrink(),
+        itemBuilder: (context, index) {
+          if (showEmptyNotice && index == 0) {
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 24),
+              child: Center(
+                child: customText(
+                  title: 'No conversations here',
+                  color: colors.subTitleColor,
+                ),
+              ),
+            );
+          }
+          final chatIndex = showEmptyNotice ? index - 1 : index;
+          if (activeLabel != null && chatIndex == visible.length) {
+            return _manageLabelFooter(activeLabel, colors);
+          }
+          final conversation = visible[chatIndex];
+          final title = conversation.displayTitle(currentUserId);
+          final avatar = conversation.displayAvatar(currentUserId);
+          final selected = _selectedIds.contains(conversation.id);
+          final chatLabels = provider.labels
+              .where((l) => l.conversationIds.contains(conversation.id))
+              .toList();
 
-                return ListTile(
-                  dense: true,
-                  tileColor: selected
-                      ? colors.selectedNavTabColor?.withValues(alpha: 0.12)
-                      : null,
-                  onLongPress: () => _toggleSelection(conversation.id),
-                  leading: selected
-                      ? CircleAvatar(
-                          backgroundColor: colors.selectedNavTabColor,
-                          child: const Icon(Icons.check, color: Colors.white),
-                        )
-                      : CircleAvatar(
-                          backgroundColor: chatAvatarColorFor(
-                            conversation.id,
-                          ).withValues(alpha: 0.18),
-                          backgroundImage: (avatar != null && avatar.isNotEmpty)
-                              ? NetworkImage(avatar)
-                              : null,
-                          child: (avatar == null || avatar.isEmpty)
-                              ? customText(
-                                  title: title.isNotEmpty
-                                      ? title[0].toUpperCase()
-                                      : '?',
-                                  color: chatAvatarColorFor(conversation.id),
-                                  fontWeight: FontWeight.bold,
-                                )
-                              : null,
-                        ),
-                  title: Row(
-                    children: [
-                      Expanded(
-                        child: customText(
-                          title: title,
-                          fontWeight: FontWeight.w600,
-                          color: colors.headingColor,
-                          maxlines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      /* if (conversation.favorite) ...[  // favorite icone commented becuase its hae a seperate tab for indicator.
+          return ListTile(
+            dense: true,
+            tileColor: selected
+                ? colors.selectedNavTabColor?.withValues(alpha: 0.12)
+                : null,
+            onLongPress: () => _toggleSelection(conversation.id),
+            leading: selected
+                ? CircleAvatar(
+                    backgroundColor: colors.selectedNavTabColor,
+                    child: const Icon(Icons.check, color: Colors.white),
+                  )
+                : CircleAvatar(
+                    backgroundColor: chatAvatarColorFor(
+                      conversation.id,
+                    ).withValues(alpha: 0.18),
+                    backgroundImage: (avatar != null && avatar.isNotEmpty)
+                        ? NetworkImage(avatar)
+                        : null,
+                    child: (avatar == null || avatar.isEmpty)
+                        ? customText(
+                            title: title.isNotEmpty
+                                ? title[0].toUpperCase()
+                                : '?',
+                            color: chatAvatarColorFor(conversation.id),
+                            fontWeight: FontWeight.bold,
+                          )
+                        : null,
+                  ),
+            title: Row(
+              children: [
+                Expanded(
+                  child: customText(
+                    title: title,
+                    fontWeight: FontWeight.w600,
+                    color: colors.headingColor,
+                    maxlines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                /* if (conversation.favorite) ...[  // favorite icone commented becuase its hae a seperate tab for indicator.
                         const SizedBox(width: 4),
                         const Icon(
                           Icons.favorite,
@@ -749,141 +986,149 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen>
                           color: Color(0xFFF5A623),
                         ),
                       ], */
-                    ],
-                  ),
-                  subtitle: provider.isOtherPartyTyping(conversation.id)
-                      ? customText(
-                          title: 'typing...',
-                          color: const Color(0xFF25D366),
-                          fontWeight: FontWeight.w600,
-                          maxlines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        )
-                      : (conversation.lastReactionPreview != null &&
-                            conversation.lastReactionPreview!.isNotEmpty)
-                      ? customText(
-                          title: conversation.lastReactionPreview!,
-                          color: colors.subTitleColor,
-                          maxlines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        )
-                      : conversation.lastMessageDeletedForEveryone
-                      ? Row(
-                          children: [
-                            Icon(
-                              Icons.block,
-                              size: 13,
-                              color: colors.subTitleColor,
-                            ),
-                            const SizedBox(width: 4),
-                            Expanded(
-                              child: customText(
-                                title:
-                                    conversation.lastMessageSenderId ==
-                                        currentUserId
-                                    ? 'You deleted this message'
-                                    : 'This message was deleted',
-                                color: colors.subTitleColor,
-                                maxlines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
-                        )
-                      : Row(
-                          children: [
-                            if (conversation.lastMessageSenderId ==
-                                    currentUserId &&
-                                _previewStatusIcon(
-                                      conversation.lastMessageStatus,
-                                      colors,
-                                    ) !=
-                                    null) ...[
-                              _previewStatusIcon(
-                                conversation.lastMessageStatus,
-                                colors,
-                              )!,
-                              const SizedBox(width: 4),
-                            ],
-                            Expanded(
-                              child: customText(
-                                title: _previewLabel(conversation),
-                                color: colors.subTitleColor,
-                                maxlines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
-                        ),
-                  trailing: Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      customText(
-                        title: _timeLabel(conversation.lastMessageAt),
-                        fontSize: 11,
+              ],
+            ),
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                provider.isOtherPartyTyping(conversation.id)
+                    ? customText(
+                        title: 'typing...',
+                        color: const Color(0xFF25D366),
+                        fontWeight: FontWeight.w600,
+                        maxlines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      )
+                    : (conversation.lastReactionPreview != null &&
+                          conversation.lastReactionPreview!.isNotEmpty)
+                    ? customText(
+                        title: conversation.lastReactionPreview!,
                         color: colors.subTitleColor,
-                      ),
-                      const SizedBox(height: 6),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
+                        maxlines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      )
+                    : conversation.lastMessageDeletedForEveryone
+                    ? Row(
                         children: [
-                          if (conversation.pinned) ...[
-                            const CustomNetworkImage(
-                              imageUrl: CustomIconUrl.chatPinIcon,
-                              defaultIcon: Icons.push_pin,
-                              height: 13,
-                              width: 13,
-                              color: Constants.darkBlue,
+                          Icon(
+                            Icons.block,
+                            size: 13,
+                            color: colors.subTitleColor,
+                          ),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: customText(
+                              title:
+                                  conversation.lastMessageSenderId ==
+                                      currentUserId
+                                  ? 'You deleted this message'
+                                  : 'This message was deleted',
+                              color: colors.subTitleColor,
+                              maxlines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                            if (conversation.unreadCount > 0)
-                              const SizedBox(width: 4),
+                          ),
+                        ],
+                      )
+                    : Row(
+                        children: [
+                          if (conversation.lastMessageSenderId ==
+                                  currentUserId &&
+                              _previewStatusIcon(
+                                    conversation.lastMessageStatus,
+                                    colors,
+                                  ) !=
+                                  null) ...[
+                            _previewStatusIcon(
+                              conversation.lastMessageStatus,
+                              colors,
+                            )!,
+                            const SizedBox(width: 4),
                           ],
-                          if (conversation.unreadCount > 0)
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: colors.selectedNavTabColor,
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: customText(
-                                title: '${conversation.unreadCount}',
-                                fontSize: 11,
-                                color: colors.buttonTextColor,
-                              ),
+                          Expanded(
+                            child: customText(
+                              title: _previewLabel(conversation),
+                              color: colors.subTitleColor,
+                              maxlines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
+                          ),
                         ],
                       ),
+                if (chatLabels.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  _labelChipsRow(chatLabels),
+                ],
+              ],
+            ),
+            trailing: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                customText(
+                  title: _timeLabel(conversation.lastMessageAt),
+                  fontSize: 11,
+                  color: colors.subTitleColor,
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (conversation.pinned) ...[
+                      const CustomNetworkImage(
+                        imageUrl: CustomIconUrl.chatPinIcon,
+                        defaultIcon: Icons.push_pin,
+                        height: 13,
+                        width: 13,
+                        color: Constants.darkBlue,
+                      ),
+                      if (conversation.unreadCount > 0)
+                        const SizedBox(width: 4),
                     ],
-                  ),
-                  onTap: () {
-                    if (_isSelecting) {
-                      _toggleSelection(conversation.id);
-                      return;
-                    }
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => IntegratedChatDetailScreen(
-                          conversationId: conversation.id,
-                          title: title,
-                          avatarUrl: avatar,
-                          receiverId:
-                              conversation
-                                  .otherParticipant(currentUserId)
-                                  ?.userId ??
-                              0,
-                          jobId: conversation.jobId,
+                    if (conversation.unreadCount > 0)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: colors.selectedNavTabColor,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: customText(
+                          title: '${conversation.unreadCount}',
+                          fontSize: 11,
+                          color: colors.buttonTextColor,
                         ),
                       ),
-                    );
-                  },
-                );
-              },
+                  ],
+                ),
+              ],
             ),
+            onTap: () {
+              if (_isSelecting) {
+                _toggleSelection(conversation.id);
+                return;
+              }
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => IntegratedChatDetailScreen(
+                    conversationId: conversation.id,
+                    title: title,
+                    avatarUrl: avatar,
+                    receiverId:
+                        conversation.otherParticipant(currentUserId)?.userId ??
+                        0,
+                    jobId: conversation.jobId,
+                  ),
+                ),
+              );
+            },
           );
+        },
+      ),
+    );
   }
 }

@@ -65,6 +65,30 @@ const List<Color> chatAvatarPalette = [
 Color chatAvatarColorFor(int conversationId) =>
     chatAvatarPalette[conversationId % chatAvatarPalette.length];
 
+/// Curated custom-chat-label palette (12 colors) — same theme-independent
+/// "vivid pastel" tier as [chatAvatarPalette] so a label's chip reads
+/// clearly as colored text/border over a tinted (low-alpha) fill in both
+/// Light and Dark mode, like WhatsApp Business's label chips.
+const List<Color> chatLabelPalette = [
+  Color(0xFFFFD54F),
+  Color(0xFFAED581),
+  Color(0xFF4DD0E1),
+  Color(0xFF7986CB),
+  Color(0xFFFF8A65),
+  Color(0xFFA1887F),
+  Color(0xFF90A4AE),
+  Color(0xFF4FC3F7),
+  Color(0xFFDCE775),
+  Color(0xFFE57373),
+  Color(0xFFBA68C8),
+  Color(0xFF4DB6AC),
+];
+
+/// Deterministic per-label pick from [chatLabelPalette] — the same label
+/// always shows the same color everywhere it's rendered.
+Color chatLabelColorFor(int labelId) =>
+    chatLabelPalette[labelId % chatLabelPalette.length];
+
 class AppColors extends ThemeExtension<AppColors> {
   final Color? bgColor;
   final Color? headingColor;

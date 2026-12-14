@@ -8,10 +8,10 @@ class GlobalConstants {
   static const API_Host_one = !kIsWeb
       ? //TODO:: For App
         // ec2
-        // "ec2-13-200-109-136.ap-south-1.compute.amazonaws.com:9090"
+        "ec2-13-200-109-136.ap-south-1.compute.amazonaws.com:9090"
         // local
         // "192.168.1.103:8081"
-        "192.168.1.101:9090"
+        // "192.168.1.101:9090"
       //TODO:: For Website......
       : "api.jobcircle.co.in";
   static const ASSET_URL = "https://job-circle.s3.ap-south-1.amazonaws.com/";
@@ -299,4 +299,15 @@ class GlobalConstants {
   // Append "<id>" — PATCH to update, DELETE to delete.
   static const integratedChatQuickReplyUrl =
       '$_integratedChatBaseUrl/quick-replies/';
+
+  // ---- Custom chat labels (lists) ----
+  // GET to list (ordered sortOrder ASC, createdAt ASC, id ASC), POST to create.
+  static const integratedChatLabelsUrl = '$_integratedChatBaseUrl/labels';
+  // Append "<labelId>" — DELETE to delete.
+  static const integratedChatLabelUrl = '$_integratedChatBaseUrl/labels/';
+  // PUT body: { "conversationIds": [...], "addLabelIds": [...], "removeLabelIds": [...] }.
+  static const integratedChatLabelAssignmentsUrl =
+      '$_integratedChatBaseUrl/labels/assignments';
+  // Append "<conversationId>/labels" to integratedChatConversationUrl —
+  // PUT body: { "labelIds": [...] } (exact set for that one conversation).
 }
