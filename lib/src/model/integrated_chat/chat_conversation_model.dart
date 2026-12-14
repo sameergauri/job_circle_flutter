@@ -27,6 +27,13 @@ class ChatConversation {
   final int? lastMessageSenderId;
   final MessageStatus? lastMessageStatus;
 
+  /// True when [lastMessagePreview] is actually standing in for a message
+  /// that was deleted for everyone — the inbox tile shows "You
+  /// deleted this message"/"This message was deleted" with a muted block
+  /// icon instead of the normal preview + delivery ticks. Reset to false
+  /// whenever a new message arrives or the chat is cleared.
+  final bool lastMessageDeletedForEveryone;
+
   /// When set, this overlays [lastMessagePreview] in the inbox row (e.g.
   /// "You reacted 👍 to ...") until a new message arrives or the reaction
   /// is removed — never changes sort order or [unreadCount].
@@ -49,6 +56,7 @@ class ChatConversation {
     this.lastMessageId,
     this.lastMessageSenderId,
     this.lastMessageStatus,
+    this.lastMessageDeletedForEveryone = false,
     this.lastReaction,
     this.lastReactionPreview,
   });
@@ -76,6 +84,8 @@ class ChatConversation {
       lastMessageStatus: json['lastMessageStatus'] != null
           ? MessageStatus.fromApi(json['lastMessageStatus']?.toString())
           : null,
+      lastMessageDeletedForEveryone:
+          json['lastMessageDeletedForEveryone'] == true,
       lastReaction: json['lastReaction'] is Map<String, dynamic>
           ? LastReactionInfo.fromJson(json['lastReaction'] as Map<String, dynamic>)
           : null,
@@ -119,6 +129,7 @@ class ChatConversation {
     int? lastMessageId,
     int? lastMessageSenderId,
     MessageStatus? lastMessageStatus,
+    bool? lastMessageDeletedForEveryone,
     bool clearLastMessage = false,
     LastReactionInfo? lastReaction,
     String? lastReactionPreview,
@@ -152,6 +163,10 @@ class ChatConversation {
       lastMessageStatus: clearLastMessage
           ? null
           : (lastMessageStatus ?? this.lastMessageStatus),
+      lastMessageDeletedForEveryone: clearLastMessage
+          ? false
+          : (lastMessageDeletedForEveryone ??
+                this.lastMessageDeletedForEveryone),
       lastReaction: (clearLastMessage || clearLastReaction)
           ? null
           : (lastReaction ?? this.lastReaction),

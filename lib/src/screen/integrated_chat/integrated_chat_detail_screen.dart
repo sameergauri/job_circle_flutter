@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:job_circle/custom_icon_url.dart';
 import 'package:job_circle/src/constants/colors.dart';
+import 'package:job_circle/src/constants/custom_snackbar.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_enums.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_message_metadata.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_message_model.dart';
@@ -99,11 +100,7 @@ List<InlineSpan> _linkifyText(String text, {required TextStyle style}) {
     spans.add(
       TextSpan(
         text: raw,
-        style: style.copyWith(
-          color: Colors.blue,
-          fontWeight: FontWeight.bold,
-          decoration: TextDecoration.underline,
-        ),
+        style: style.copyWith(color: Colors.blue, fontWeight: FontWeight.bold),
         recognizer: TapGestureRecognizer()
           ..onTap = () => _openLink(raw, match.type),
       ),
@@ -151,6 +148,41 @@ List<InlineSpan> _buildMessageSpans(
     spans.addAll(_linkifyText(text.substring(cursor), style: style));
   }
   return spans;
+}
+
+// ═══════════════════════════════════════════════════════
+// Emoji-only message detection — WhatsApp renders a message that's
+// nothing but emoji (no other text) much larger than normal, with a
+// single emoji dropping the bubble background entirely.
+// ═══════════════════════════════════════════════════════
+
+bool _isEmojiCodePoint(int cp) {
+  return (cp >= 0x1F300 && cp <= 0x1FAFF) ||
+      (cp >= 0x2600 && cp <= 0x27BF) ||
+      (cp >= 0x2190 && cp <= 0x21FF) ||
+      (cp >= 0x2B00 && cp <= 0x2BFF) ||
+      (cp >= 0x1F1E6 && cp <= 0x1F1FF) || // regional indicator (flags)
+      cp == 0x200D || // zero-width joiner
+      cp == 0xFE0F || // variation selector-16
+      (cp >= 0x1F3FB && cp <= 0x1F3FF); // skin tone modifier
+}
+
+/// Number of emoji in [text] (joiners/modifiers/variation selectors don't
+/// count on their own) if it's made up of nothing but emoji and
+/// whitespace, else null.
+int? _emojiOnlyCount(String text) {
+  final stripped = text.replaceAll(RegExp(r'\s+'), '');
+  if (stripped.isEmpty) return null;
+  var count = 0;
+  for (final rune in stripped.runes) {
+    if (!_isEmojiCodePoint(rune)) return null;
+    final isModifier =
+        rune == 0x200D ||
+        rune == 0xFE0F ||
+        (rune >= 0x1F3FB && rune <= 0x1F3FF);
+    if (!isModifier) count++;
+  }
+  return count == 0 ? null : count;
 }
 
 // ═══════════════════════════════════════════════════════
@@ -365,11 +397,14 @@ List<_MessageBlock> _parseMessageBlocks(String text) {
       continue;
     }
 
-    if (!trimmed.startsWith(r'\- ') && trimmed.startsWith('- ')) {
+    if (!trimmed.startsWith(r'\- ') &&
+        (trimmed.startsWith('- ') || trimmed.startsWith('• '))) {
       final bulletLines = <String>[];
       while (i < rawLines.length) {
         final t = rawLines[i].trimLeft();
-        if (t.startsWith(r'\- ') || !t.startsWith('- ')) break;
+        if (t.startsWith(r'\- ') || !(t.startsWith('- ') || t.startsWith('• '))) {
+          break;
+        }
         bulletLines.add(t.substring(2));
         i++;
       }
@@ -398,7 +433,8 @@ List<_MessageBlock> _parseMessageBlocks(String text) {
       final t = rawLines[i].trimLeft();
       if (t.startsWith('```') ||
           (!t.startsWith(r'\> ') && t.startsWith('> ')) ||
-          (!t.startsWith(r'\- ') && t.startsWith('- ')) ||
+          (!t.startsWith(r'\- ') &&
+              (t.startsWith('- ') || t.startsWith('• '))) ||
           _numberedListPattern.hasMatch(t)) {
         break;
       }
@@ -668,11 +704,48 @@ class _FormattingTextEditingController extends TextEditingController {
   }
 }
 
-/// Pressing Enter right after a non-empty "N. " list line continues the
-/// list with "N+1. " on the new line; pressing Enter on an already-empty
-/// "N. " line instead removes that empty prefix and ends the list —
-/// otherwise there'd be no way to stop the numbering from incrementing
-/// forever.
+/// The moment you type the space right after a line-starting "-" (and it
+/// isn't the "\- " escape), swaps that "-" for a real bullet glyph "•" —
+/// so what's on screen while typing already looks like the bullet the
+/// sent message will render as, instead of a literal dash.
+class _BulletAutoConvertFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final cursor = newValue.selection.baseOffset;
+    final isSingleSpaceInsertion =
+        newValue.selection.isCollapsed &&
+        cursor > 0 &&
+        newValue.text.length == oldValue.text.length + 1 &&
+        newValue.text[cursor - 1] == ' ';
+    if (!isSingleSpaceInsertion) return newValue;
+
+    final dashIndex = cursor - 2;
+    if (dashIndex < 0 || newValue.text[dashIndex] != '-') return newValue;
+    final lineStart = dashIndex == 0
+        ? 0
+        : newValue.text.lastIndexOf('\n', dashIndex - 1) + 1;
+    if (dashIndex != lineStart) return newValue;
+    if (dashIndex > 0 && newValue.text[dashIndex - 1] == '\\') return newValue;
+
+    final newText =
+        '${newValue.text.substring(0, dashIndex)}•'
+        '${newValue.text.substring(dashIndex + 1)}';
+    return TextEditingValue(
+      text: newText,
+      selection: TextSelection.collapsed(offset: cursor),
+    );
+  }
+}
+
+/// Pressing Enter right after a non-empty "N. " or "- " list line
+/// continues the list with "N+1. " or "- " on the new line; pressing
+/// Enter on an already-empty list-prefix line instead removes that empty
+/// prefix and ends the list — otherwise there'd be no way to stop a
+/// numbered list from incrementing forever (bullets don't have that
+/// specific problem, but ending the same way keeps both consistent).
 class _NumberedListContinuationFormatter extends TextInputFormatter {
   @override
   TextEditingValue formatEditUpdate(
@@ -690,10 +763,22 @@ class _NumberedListContinuationFormatter extends TextInputFormatter {
     final beforeNewline = newValue.text.substring(0, cursor - 1);
     final lastLineBreak = beforeNewline.lastIndexOf('\n');
     final previousLine = beforeNewline.substring(lastLineBreak + 1);
-    final match = _numberedListPattern.firstMatch(previousLine);
-    if (match == null) return newValue;
 
-    final content = match.group(2) ?? '';
+    String? nextPrefix;
+    String content;
+    final numberedMatch = _numberedListPattern.firstMatch(previousLine);
+    if (numberedMatch != null) {
+      content = numberedMatch.group(2) ?? '';
+      nextPrefix = '${int.parse(numberedMatch.group(1)!) + 1}. ';
+    } else if ((previousLine.startsWith('- ') ||
+            previousLine.startsWith('• ')) &&
+        !previousLine.startsWith(r'\- ')) {
+      content = previousLine.substring(2);
+      nextPrefix = previousLine.startsWith('• ') ? '• ' : '- ';
+    } else {
+      return newValue;
+    }
+
     if (content.trim().isEmpty) {
       final newText =
           newValue.text.substring(0, lastLineBreak + 1) +
@@ -704,7 +789,6 @@ class _NumberedListContinuationFormatter extends TextInputFormatter {
       );
     }
 
-    final nextPrefix = '${int.parse(match.group(1)!) + 1}. ';
     final newText =
         newValue.text.substring(0, cursor) +
         nextPrefix +
@@ -1269,27 +1353,22 @@ class _IntegratedChatDetailScreenState
   // ---- Pinned-messages banner cycling (WhatsApp-style tap-to-advance) ----
   int _pinnedBannerIndex = 0;
 
-  // ---- Voice recording (WhatsApp-style press/slide-to-cancel/lock) ----
+  // ---- Voice recording (WhatsApp-style tap-to-record, pause/resume) ----
   final AudioRecorder _audioRecorder = AudioRecorder();
   bool _isRecording = false;
-  bool _isLocked = false;
+  bool _isPaused = false;
+  String? _currentRecordingPath;
   Duration _recordDuration = Duration.zero;
   Timer? _recordTicker;
-  double _dragDx = 0;
-  double _dragDy = 0;
-  static const double _cancelDragThreshold = -90;
-  static const double _lockDragThreshold = -70;
-  // Raw pointer tracking (not GestureDetector's onLongPress*) — the
-  // built-in long-press recognizer cancels itself if the finger moves past
-  // a small slop before the hold duration elapses (a natural hand tremor
-  // during a real press-and-hold), and its move-update offset is recomputed
-  // against the mic icon's current on-screen position, which shifts the
-  // instant recording starts (the composer swaps its TextField for the
-  // recording-duration row in the same Row). Tracking the same pointer id
-  // from a global-position anchor sidesteps both.
-  int? _micActivePointerId;
-  Offset? _micPointerDownPosition;
-  Timer? _micHoldTimer;
+  // Dedicated player for the "listen back before sending" preview while
+  // paused — kept separate from [_audioPlayer] (which plays already-sent
+  // voice messages in the chat) so previewing the in-progress recording
+  // can never collide with that player's own position/state tracking.
+  final AudioPlayer _recordingPreviewPlayer = AudioPlayer();
+  bool _isPreviewPlaying = false;
+  Duration _previewPosition = Duration.zero;
+  StreamSubscription<Duration>? _previewPositionSub;
+  StreamSubscription<void>? _previewCompleteSub;
 
   // ---- Voice message playback (WhatsApp-style in-chat player) ----
   // A single shared player: only one voice message plays at a time, and
@@ -1474,10 +1553,12 @@ class _IntegratedChatDetailScreenState
     _typingPingTimer?.cancel();
     _flashTimer?.cancel();
     _recordTicker?.cancel();
-    _micHoldTimer?.cancel();
+    _previewPositionSub?.cancel();
+    _previewCompleteSub?.cancel();
     if (_isRecording) _audioRecorder.cancel();
     _audioRecorder.dispose();
     _audioPlayer.dispose();
+    _recordingPreviewPlayer.dispose();
     _controller.dispose();
     _composerFocusNode.dispose();
     _scrollController.dispose();
@@ -1952,43 +2033,6 @@ class _IntegratedChatDetailScreenState
     }
   }
 
-  void _handleMicPointerDown(PointerDownEvent event) {
-    if (_micActivePointerId != null) return;
-    _micActivePointerId = event.pointer;
-    _micPointerDownPosition = event.position;
-    _micHoldTimer?.cancel();
-    _micHoldTimer = Timer(kLongPressTimeout, () {
-      if (_micActivePointerId == event.pointer) _startRecording();
-    });
-  }
-
-  void _handleMicPointerMove(PointerMoveEvent event) {
-    if (event.pointer != _micActivePointerId || !_isRecording || _isLocked) {
-      return;
-    }
-    final start = _micPointerDownPosition;
-    if (start == null) return;
-    _updateRecordDrag(event.position - start);
-  }
-
-  void _handleMicPointerUp(PointerUpEvent event) {
-    if (event.pointer != _micActivePointerId) return;
-    _micActivePointerId = null;
-    _micPointerDownPosition = null;
-    _micHoldTimer?.cancel();
-    _micHoldTimer = null;
-    _endRecordGesture();
-  }
-
-  void _handleMicPointerCancel(PointerCancelEvent event) {
-    if (event.pointer != _micActivePointerId) return;
-    _micActivePointerId = null;
-    _micPointerDownPosition = null;
-    _micHoldTimer?.cancel();
-    _micHoldTimer = null;
-    if (_isRecording && !_isLocked) _finishRecording(send: false);
-  }
-
   Future<void> _startRecording() async {
     if (_isRecording) return;
     final hasPermission = await _audioRecorder.hasPermission();
@@ -2021,35 +2065,106 @@ class _IntegratedChatDetailScreenState
     });
     setState(() {
       _isRecording = true;
-      _isLocked = false;
+      _isPaused = false;
+      _currentRecordingPath = path;
       _recordDuration = Duration.zero;
-      _dragDx = 0;
-      _dragDy = 0;
     });
   }
 
-  void _updateRecordDrag(Offset offset) {
-    if (!_isRecording || _isLocked) return;
-    setState(() {
-      _dragDx = offset.dx;
-      _dragDy = offset.dy;
+  Future<void> _pauseRecording() async {
+    if (!_isRecording || _isPaused) return;
+    await _audioRecorder.pause();
+    _recordTicker?.cancel();
+    _recordTicker = null;
+    if (!mounted) return;
+    setState(() => _isPaused = true);
+  }
+
+  Future<void> _resumeRecording() async {
+    if (!_isRecording || !_isPaused) return;
+    await _stopPreviewPlayback();
+    await _audioRecorder.resume();
+    if (!mounted) return;
+    _recordTicker?.cancel();
+    _recordTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      setState(() => _recordDuration += const Duration(seconds: 1));
     });
-    if (_dragDx < _cancelDragThreshold) {
-      _finishRecording(send: false);
-    } else if (_dragDy < _lockDragThreshold) {
-      setState(() => _isLocked = true);
+    setState(() => _isPaused = false);
+  }
+
+  Future<void> _togglePreviewPlayback() async {
+    final path = _currentRecordingPath;
+    if (path == null) return;
+    if (_isPreviewPlaying) {
+      await _recordingPreviewPlayer.pause();
+      if (mounted) setState(() => _isPreviewPlaying = false);
+      return;
     }
+    await _previewPositionSub?.cancel();
+    await _previewCompleteSub?.cancel();
+    _previewPositionSub = _recordingPreviewPlayer.onPositionChanged.listen((
+      position,
+    ) {
+      if (!mounted) return;
+      setState(() => _previewPosition = position);
+    });
+    _previewCompleteSub = _recordingPreviewPlayer.onPlayerComplete.listen(
+      (_) {
+        if (!mounted) return;
+        setState(() {
+          _isPreviewPlaying = false;
+          _previewPosition = Duration.zero;
+        });
+      },
+      // A merely-paused (not finalized) recording's .m4a container has no
+      // valid trailer yet on some platforms (notably Android's stock
+      // MediaPlayer) — audioplayers reports that failure as an error on
+      // this stream (not as a thrown exception from play()), so it has to
+      // be caught here or it surfaces as an unhandled platform exception.
+      onError: (Object error, [StackTrace? stackTrace]) =>
+          _handlePreviewPlaybackFailure(),
+    );
+    try {
+      await _recordingPreviewPlayer.play(DeviceFileSource(path));
+    } catch (_) {
+      _handlePreviewPlaybackFailure();
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _isPreviewPlaying = true);
   }
 
-  void _endRecordGesture() {
-    if (!_isRecording || _isLocked) return;
-    // Released without crossing the cancel or lock thresholds — a short
-    // press-and-release sends immediately, same as WhatsApp.
-    _finishRecording(send: true);
+  void _handlePreviewPlaybackFailure() {
+    unawaited(_previewPositionSub?.cancel());
+    _previewPositionSub = null;
+    unawaited(_previewCompleteSub?.cancel());
+    _previewCompleteSub = null;
+    if (!mounted) return;
+    setState(() => _isPreviewPlaying = false);
+    CustomSnackbar.show(
+      "Can't preview yet — resume and finish the recording, then play it from the chat.",
+      true,
+    );
+  }
+
+  Future<void> _stopPreviewPlayback() async {
+    await _previewPositionSub?.cancel();
+    _previewPositionSub = null;
+    await _previewCompleteSub?.cancel();
+    _previewCompleteSub = null;
+    if (_isPreviewPlaying) await _recordingPreviewPlayer.stop();
+    if (mounted) {
+      setState(() {
+        _isPreviewPlaying = false;
+        _previewPosition = Duration.zero;
+      });
+    }
   }
 
   Future<void> _finishRecording({required bool send}) async {
     if (!_isRecording) return;
+    await _stopPreviewPlayback();
     _recordTicker?.cancel();
     _recordTicker = null;
     final duration = _recordDuration;
@@ -2057,9 +2172,9 @@ class _IntegratedChatDetailScreenState
     if (mounted) {
       setState(() {
         _isRecording = false;
-        _isLocked = false;
-        _dragDx = 0;
-        _dragDy = 0;
+        _isPaused = false;
+        _currentRecordingPath = null;
+        _recordDuration = Duration.zero;
       });
     }
 
@@ -2404,7 +2519,7 @@ class _IntegratedChatDetailScreenState
           optionTile(
             Icons.person_rounded,
             'Contact',
-            const Color(0xFF5E35B1),
+            const Color.fromARGB(255, 39, 4, 108),
             _shareContact,
           ),
           optionTile(
@@ -2444,16 +2559,24 @@ class _IntegratedChatDetailScreenState
   }
 
   /// Telegram/WhatsApp-style "/" trigger: typing "/" as the first character
-  /// of the composer shows the quick-reply panel right above the input
-  /// (see [_buildQuickReplyPanel]); whatever's typed after it live-filters
-  /// the list. Tapping an item replaces the whole composer with that
-  /// reply's full text and dismisses the panel (the "/" is consumed, not
-  /// appended to).
-  void _selectQuickReply(QuickReplyModel reply) {
-    _controller.text = reply.replyText;
-    _controller.selection = TextSelection.collapsed(
-      offset: reply.replyText.length,
-    );
+  /// of the composer, or anywhere right after a space (e.g. "Hello /"),
+  /// shows the quick-reply panel right above the input (see
+  /// [_buildQuickReplyPanel]); whatever's typed after that "/" live-filters
+  /// the list. Tapping an item replaces from that "/" onward (so text typed
+  /// before it is kept) with the reply's full text and dismisses the panel.
+  int _quickReplyTriggerIndex(String text) {
+    for (var i = text.length - 1; i >= 0; i--) {
+      if (text[i] != '/') continue;
+      if (i == 0 || text[i - 1] == ' ') return i;
+    }
+    return -1;
+  }
+
+  void _selectQuickReply(QuickReplyModel reply, int triggerIndex) {
+    final prefix = _controller.text.substring(0, triggerIndex);
+    final newText = '$prefix${reply.replyText}';
+    _controller.text = newText;
+    _controller.selection = TextSelection.collapsed(offset: newText.length);
     _composerFocusNode.requestFocus();
   }
 
@@ -2461,8 +2584,9 @@ class _IntegratedChatDetailScreenState
     return ValueListenableBuilder<TextEditingValue>(
       valueListenable: _controller,
       builder: (context, value, _) {
-        if (!value.text.startsWith('/')) return const SizedBox.shrink();
-        final query = value.text.substring(1);
+        final triggerIndex = _quickReplyTriggerIndex(value.text);
+        if (triggerIndex == -1) return const SizedBox.shrink();
+        final query = value.text.substring(triggerIndex + 1);
         return Consumer<IntegratedChatProvider>(
           builder: (context, provider, _) {
             final items = provider.searchQuickReplies(query);
@@ -2513,7 +2637,7 @@ class _IntegratedChatDetailScreenState
                             maxlines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
-                          onTap: () => _selectQuickReply(item),
+                          onTap: () => _selectQuickReply(item, triggerIndex),
                         );
                       },
                     ),
@@ -2850,11 +2974,7 @@ class _IntegratedChatDetailScreenState
     return '$hour:$minute ${dt.hour >= 12 ? 'PM' : 'AM'}';
   }
 
-  Widget _buildRecordingInfo(AppColors colors) {
-    final cancelProgress = (-_dragDx / _cancelDragThreshold.abs()).clamp(
-      0.0,
-      1.0,
-    );
+  Widget _buildLiveRecordingRow(AppColors colors) {
     return Row(
       children: [
         Container(
@@ -2872,29 +2992,177 @@ class _IntegratedChatDetailScreenState
           fontWeight: FontWeight.w600,
           color: colors.headingColor,
         ),
-        const SizedBox(width: 16),
-        Expanded(
-          child: Opacity(
-            opacity: 1 - cancelProgress,
-            child: Transform.translate(
-              offset: Offset(-cancelProgress * 30, 0),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    Icons.chevron_left_rounded,
-                    size: 18,
-                    color: colors.subTitleColor,
-                  ),
-                  customText(
-                    title: 'Slide to cancel',
-                    fontSize: 12,
-                    color: colors.subTitleColor,
-                  ),
-                ],
+        const SizedBox(width: 12),
+        Expanded(child: _staticWaveformBars(colors)),
+      ],
+    );
+  }
+
+  /// Purely decorative — not tied to real microphone amplitude.
+  Widget _staticWaveformBars(AppColors colors) {
+    const heights = [
+      6.0,
+      12.0,
+      18.0,
+      10.0,
+      16.0,
+      8.0,
+      14.0,
+      20.0,
+      9.0,
+      15.0,
+      7.0,
+      13.0,
+      18.0,
+      11.0,
+      6.0,
+      17.0,
+      10.0,
+      14.0,
+      8.0,
+      12.0,
+    ];
+    final barColor = (colors.subTitleColor ?? Colors.grey).withValues(
+      alpha: 0.6,
+    );
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: heights
+          .map(
+            (h) => Container(
+              width: 2.5,
+              height: h,
+              decoration: BoxDecoration(
+                color: barColor,
+                borderRadius: BorderRadius.circular(2),
               ),
             ),
+          )
+          .toList(),
+    );
+  }
+
+  Widget _buildPreviewRow(AppColors colors) {
+    final totalMs = _recordDuration.inMilliseconds == 0
+        ? 1
+        : _recordDuration.inMilliseconds;
+    final progress = (_previewPosition.inMilliseconds / totalMs).clamp(
+      0.0,
+      1.0,
+    );
+    return Row(
+      children: [
+        InkWell(
+          onTap: _togglePreviewPlayback,
+          child: Icon(
+            _isPreviewPlaying
+                ? Icons.pause_circle_filled_rounded
+                : Icons.play_circle_fill_rounded,
+            color: colors.darkBlue,
+            size: 28,
           ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: 2,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+            ),
+            child: Slider(
+              value: progress,
+              activeColor: colors.darkBlue,
+              inactiveColor: (colors.subTitleColor ?? Colors.grey).withValues(
+                alpha: 0.3,
+              ),
+              onChanged: (value) {
+                final target = Duration(
+                  milliseconds: (value * totalMs).round(),
+                );
+                setState(() => _previewPosition = target);
+                unawaited(_recordingPreviewPlayer.seek(target));
+              },
+            ),
+          ),
+        ),
+        const SizedBox(width: 4),
+        customText(
+          title: _formatRecordDuration(_recordDuration),
+          fontSize: 12,
+          color: colors.headingColor,
+        ),
+      ],
+    );
+  }
+
+  /// Replaces the whole composer row while recording — a tap starts
+  /// recording directly into this control bar (no press-and-hold or
+  /// slide-to-cancel/lock gesture to get wrong); Delete discards, the
+  /// middle pill toggles pause/resume (and lets you preview what's been
+  /// recorded so far while paused), Send finishes and sends.
+  Widget _buildRecordingControls(AppColors colors) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          decoration: BoxDecoration(
+            color: colors.bottomsheetbgColor,
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: _isPaused
+              ? _buildPreviewRow(colors)
+              : _buildLiveRecordingRow(colors),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            IconButton(
+              icon: const Icon(
+                Icons.delete_outline_rounded,
+                color: Colors.redAccent,
+              ),
+              onPressed: () => _finishRecording(send: false),
+            ),
+            Expanded(
+              child: InkWell(
+                onTap: _isPaused ? _resumeRecording : _pauseRecording,
+                borderRadius: BorderRadius.circular(24),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  decoration: BoxDecoration(
+                    color: colors.bottomsheerCard1Color,
+                    borderRadius: BorderRadius.circular(24),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        _isPaused ? Icons.mic_rounded : Icons.pause_rounded,
+                        size: 18,
+                        color: colors.darkBlue,
+                      ),
+                      const SizedBox(width: 6),
+                      customText(
+                        title: _isPaused ? 'Resume' : 'Pause',
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: colors.headingColor,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            InkWell(
+              onTap: () => _finishRecording(send: true),
+              child: CircleAvatar(
+                backgroundColor: colors.bottomsheetbgColor,
+                child: Icon(Icons.send_rounded, color: colors.darkBlue),
+              ),
+            ),
+          ],
         ),
       ],
     );
@@ -2918,60 +3186,10 @@ class _IntegratedChatDetailScreenState
     );
   }
 
-  Widget _buildLockHint(AppColors colors) {
-    final lockProgress = (-_dragDy / _lockDragThreshold.abs()).clamp(0.0, 1.0);
-    return Positioned(
-      right: 10,
-      bottom: 52 + lockProgress * 34,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-        decoration: BoxDecoration(
-          color: colors.bottomsheerCard1Color,
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.keyboard_arrow_up_rounded,
-              size: 16,
-              color: colors.subTitleColor,
-            ),
-            Icon(
-              Icons.lock_outline_rounded,
-              size: 16,
-              color: colors.chatIconColor,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// This stays the exact same GestureDetector across the whole press →
-  /// drag → release sequence (only its decoration/icon color changes) so
-  /// the live long-press gesture never gets torn down mid-recording. Once
-  /// locked, the gesture is irrelevant (recording now continues on its own)
-  /// so swapping to separate delete/send buttons at that point is safe.
+  /// Not-recording trailing slot — Send once there's text, otherwise a
+  /// plain tap-to-record mic (recording itself is handled by
+  /// [_buildRecordingControls], which replaces this whole row).
   Widget _buildTrailingSlot(AppColors colors) {
-    if (_isLocked) {
-      return Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          IconButton(
-            icon: const Icon(
-              Icons.delete_outline_rounded,
-              color: Colors.redAccent,
-            ),
-            onPressed: () => _finishRecording(send: false),
-          ),
-          IconButton(
-            icon: Icon(Icons.send_rounded, color: colors.darkBlue),
-            onPressed: () => _finishRecording(send: true),
-          ),
-        ],
-      );
-    }
     if (_hasText) {
       return InkWell(
         onTap: () {
@@ -2983,26 +3201,12 @@ class _IntegratedChatDetailScreenState
         ),
       );
     }
-    return Listener(
-      onPointerDown: _handleMicPointerDown,
-      onPointerMove: _handleMicPointerMove,
-      onPointerUp: _handleMicPointerUp,
-      onPointerCancel: _handleMicPointerCancel,
-      child: Container(
-        // padding: const EdgeInsets.all(10),
-        decoration: _isRecording
-            ? BoxDecoration(
-                color: Colors.redAccent.withValues(alpha: 0.15),
-                shape: BoxShape.circle,
-              )
-            : null,
-        child: CircleAvatar(
-          backgroundColor: colors.bottomsheetbgColor,
-          child: Icon(
-            Icons.mic_rounded,
-            color: _isRecording ? Colors.redAccent : colors.darkBlue,
-          ),
-        ),
+    return InkWell(
+      onTap: _startRecording,
+      customBorder: const CircleBorder(),
+      child: CircleAvatar(
+        backgroundColor: colors.bottomsheetbgColor,
+        child: Icon(Icons.mic_rounded, color: colors.darkBlue),
       ),
     );
   }
@@ -3424,7 +3628,7 @@ class _IntegratedChatDetailScreenState
               defaultIcon: Icons.edit,
               height: 22,
               width: 22,
-              //color: colors.headingColor,
+              color: colors.headingColor,
             ),
             onPressed: () {
               final message = singleSelected;
@@ -3822,17 +4026,18 @@ class _IntegratedChatDetailScreenState
                             horizontal: 8,
                             vertical: 6,
                           ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: _isRecording
-                                    ? _buildRecordingInfo(colors)
-                                    : TextField(
+                          child: _isRecording
+                              ? _buildRecordingControls(colors)
+                              : Row(
+                                  children: [
+                                    Expanded(
+                                      child: TextField(
                                         controller: _controller,
                                         focusNode: _composerFocusNode,
                                         textCapitalization:
                                             TextCapitalization.sentences,
                                         inputFormatters: [
+                                          _BulletAutoConvertFormatter(),
                                           _NumberedListContinuationFormatter(),
                                         ],
                                         minLines: 1,
@@ -3898,13 +4103,12 @@ class _IntegratedChatDetailScreenState
                                           ),
                                         ),
                                       ),
-                              ),
-                              const SizedBox(width: 6),
-                              _buildTrailingSlot(colors),
-                            ],
-                          ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    _buildTrailingSlot(colors),
+                                  ],
+                                ),
                         ),
-                        if (_isRecording && !_isLocked) _buildLockHint(colors),
                       ],
                     ),
                   ],
@@ -4220,6 +4424,17 @@ class _MessageBubble extends StatelessWidget {
         ? Colors.black.withValues(alpha: 0.06)
         : Colors.white.withValues(alpha: 0.12);
     final accentColor = colors.chatAccentColor ?? const Color(0xFF2BA84A);
+    final emojiOnlyCount =
+        (!message.isDeleted &&
+            message.messageType == MessageType.text &&
+            (highlightQuery?.trim().isEmpty ?? true))
+        ? _emojiOnlyCount(message.content ?? '')
+        : null;
+    final isSingleEmojiMessage = emojiOnlyCount == 1;
+    final floatingCaptionColor = colors.subTitleColor ?? Colors.grey;
+    final footerTextColor = isSingleEmojiMessage
+        ? floatingCaptionColor
+        : textColor;
 
     Widget content;
     if (message.isDeleted) {
@@ -4229,7 +4444,9 @@ class _MessageBubble extends StatelessWidget {
           Icon(Icons.block, size: 14, color: textColor.withValues(alpha: 0.6)),
           const SizedBox(width: 6),
           customText(
-            title: 'This message was deleted',
+            title: message.deletedByUserId == currentUserId
+                ? 'You deleted this message'
+                : 'This message was deleted',
             fontSize: 12,
             color: textColor.withValues(alpha: 0.75),
             fontStyle: FontStyle.italic,
@@ -4521,6 +4738,11 @@ class _MessageBubble extends StatelessWidget {
           _captionText(textColor, accentColor),
         ],
       );
+    } else if (emojiOnlyCount != null) {
+      content = Text(
+        (message.content ?? '').trim(),
+        style: TextStyle(fontSize: emojiOnlyCount == 1 ? 48 : 32),
+      );
     } else {
       content = buildFormattedMessageText(
         message.content ?? '',
@@ -4539,12 +4761,14 @@ class _MessageBubble extends StatelessWidget {
         children: [
           Container(
             margin: EdgeInsets.only(top: 3, bottom: hasReactions ? 11 : 3),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            padding: isSingleEmojiMessage
+                ? const EdgeInsets.symmetric(horizontal: 4, vertical: 2)
+                : const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             constraints: BoxConstraints(
               maxWidth: MediaQuery.of(context).size.width * 0.78,
             ),
             decoration: BoxDecoration(
-              color: bubbleColor,
+              color: isSingleEmojiMessage ? Colors.transparent : bubbleColor,
               borderRadius: BorderRadius.circular(14),
             ),
             child: IntrinsicWidth(
@@ -4570,7 +4794,7 @@ class _MessageBubble extends StatelessWidget {
                         customText(
                           title: 'Edited',
                           fontSize: 9,
-                          color: textColor.withValues(alpha: 0.6),
+                          color: footerTextColor.withValues(alpha: 0.6),
                           fontStyle: FontStyle.italic,
                         ),
                         const SizedBox(width: 4),
@@ -4598,11 +4822,11 @@ class _MessageBubble extends StatelessWidget {
                       customText(
                         title: timeLabel,
                         fontSize: 9,
-                        color: textColor.withValues(alpha: 0.7),
+                        color: footerTextColor.withValues(alpha: 0.7),
                       ),
                       if (isMe && !message.isDeleted) ...[
                         const SizedBox(width: 4),
-                        _statusIcon(textColor),
+                        _statusIcon(footerTextColor),
                       ],
                     ],
                   ),

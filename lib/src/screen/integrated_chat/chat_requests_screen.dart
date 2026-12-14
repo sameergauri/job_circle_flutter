@@ -5,7 +5,9 @@ import 'package:job_circle/custom_icon_url.dart';
 import 'package:job_circle/global.dart';
 import 'package:job_circle/src/constants/colors.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_request_model.dart';
+import 'package:job_circle/src/model/integrated_chat/connection_profile_summary.dart';
 import 'package:job_circle/src/model/integrated_chat/synced_contact_model.dart';
+import 'package:job_circle/src/screen/integrated_chat/connection_profile_screen.dart';
 import 'package:job_circle/src/provider/integrated_chat/integrated_chat_provider.dart';
 import 'package:job_circle/src/screen/integrated_chat/integrated_chat_detail_screen.dart';
 import 'package:job_circle/src/screen/integrated_chat/integrated_chat_list_screen.dart';
@@ -310,6 +312,104 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
     }
   }
 
+  /// Same underlying accept/reject call as [_respond], used by the
+  /// profile screen's own Accept/Reject buttons — the one difference is
+  /// that it closes the profile screen right away on success instead of
+  /// ever pushing into the new conversation, since opening a profile is a
+  /// side trip the user explicitly wants to land back out of, not
+  /// forward into a chat.
+  Future<void> _respondFromProfile(
+    BuildContext profileContext,
+    IncomingChatRequest request, {
+    required bool accept,
+  }) async {
+    if (_busyRequestIds.contains(request.requestId)) return;
+    setState(() => _busyRequestIds.add(request.requestId));
+    final provider = context.read<IntegratedChatProvider>();
+    try {
+      await provider.respondToRequest(
+        requestId: request.requestId,
+        accept: accept,
+      );
+      if (profileContext.mounted) Navigator.of(profileContext).pop();
+    } catch (e) {
+      if (profileContext.mounted) {
+        ScaffoldMessenger.of(profileContext).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Could not ${accept ? 'accept' : 'cancel'} request: $e',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busyRequestIds.remove(request.requestId));
+    }
+  }
+
+  Widget _acceptRejectButton(
+    BuildContext profileContext,
+    IncomingChatRequest request,
+    AppColors colors,
+  ) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        InkWell(
+          onTap: () =>
+              _respondFromProfile(profileContext, request, accept: true),
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 20),
+            decoration: BoxDecoration(
+              color: colors.darkBlue,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: customText(
+              title: 'Accept',
+              fontSize: 14,
+              color: Colors.white,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        InkWell(
+          onTap: () =>
+              _respondFromProfile(profileContext, request, accept: false),
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 20),
+            decoration: BoxDecoration(
+              border: Border.all(color: colors.headingColor ?? Colors.black),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: customText(
+              title: 'Reject',
+              fontSize: 14,
+              color: colors.headingColor ?? Colors.black,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _openRequestProfile(IncomingChatRequest request) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (profileContext) => ConnectionProfileScreen(
+          profile: ConnectionProfileSummary.fromIncomingRequest(request),
+          actionButton: _acceptRejectButton(
+            profileContext,
+            request,
+            profileContext.appColors,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildReceivedList(IntegratedChatProvider provider, AppColors colors) {
     if (provider.isLoadingIncomingRequests &&
         provider.incomingRequests.isEmpty) {
@@ -343,113 +443,124 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
 
           return Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            child: Row(
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                CircleAvatar(
-                  radius: 24,
-                  backgroundColor: colors.darkBlue?.withValues(alpha: 0.15),
-                  child: _avatarContent(
-                    profileImageUrl: request.senderProfileImageUrl,
-                    gender: request.gender,
-                    label: request.senderName,
-                    colors: colors,
-                    size: 48,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
+                // Tapping the avatar/name/headline opens the full profile.
+                // The Accept/Reject row below is a sibling, NOT a
+                // descendant, of this InkWell — nesting it inside would
+                // fire both this row's onTap AND the button's own onTap
+                // on the same tap.
+                InkWell(
+                  onTap: () => _openRequestProfile(request),
+                  child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          customText(
-                            title: request.senderName,
-                            fontWeight: FontWeight.bold,
-                            color: colors.headingColor,
-                            fontSize: 14,
-                          ),
-                          customText(
-                            title: _timeAgo(request.createdAt),
-                            fontSize: 11,
-                            color: colors.subTitleColor,
-                          ),
-                        ],
+                      CircleAvatar(
+                        radius: 24,
+                        backgroundColor: colors.darkBlue?.withValues(
+                          alpha: 0.15,
+                        ),
+                        child: _avatarContent(
+                          profileImageUrl: request.senderProfileImageUrl,
+                          gender: request.gender,
+                          label: request.senderName,
+                          colors: colors,
+                          size: 48,
+                        ),
                       ),
-                      if (bioLine != null) ...[
-                        const SizedBox(height: 2),
-                        bioLine,
-                      ],
-                      const SizedBox(height: 8),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: busy
-                            ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              mainAxisAlignment:
+                                  MainAxisAlignment.spaceBetween,
+                              children: [
+                                customText(
+                                  title: request.senderName,
+                                  fontWeight: FontWeight.bold,
+                                  color: colors.headingColor,
+                                  fontSize: 14,
                                 ),
-                              )
-                            : Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  InkWell(
-                                    onTap: () {
-                                      _respond(request, accept: true);
-                                    },
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        vertical: 6,
-                                        horizontal: 12,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: colors.darkBlue,
-                                        borderRadius: BorderRadius.circular(8),
-                                      ),
-                                      child: customText(
-                                        title: "Accept",
-                                        fontSize: 14,
-                                        color: colors.buttonTextColor,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  ),
-                                  SizedBox(width: 8),
-                                  InkWell(
-                                    onTap: () {
-                                      _respond(request, accept: false);
-                                    },
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        vertical: 6,
-                                        horizontal: 12,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        //color: colors.darkBlue,
-                                        border: Border.all(
-                                          color:
-                                              colors.headingColor ??
-                                              Colors.black,
-                                        ),
-                                        borderRadius: BorderRadius.circular(8),
-                                      ),
-                                      child: customText(
-                                        title: "Reject",
-                                        fontSize: 14,
-                                        color:
-                                            colors.headingColor ?? Colors.black,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
+                                customText(
+                                  title: _timeAgo(request.createdAt),
+                                  fontSize: 11,
+                                  color: colors.subTitleColor,
+                                ),
+                              ],
+                            ),
+                            if (bioLine != null) ...[
+                              const SizedBox(height: 2),
+                              bioLine,
+                            ],
+                          ],
+                        ),
                       ),
                     ],
                   ),
+                ),
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: busy
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            InkWell(
+                              onTap: () {
+                                _respond(request, accept: true);
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 6,
+                                  horizontal: 12,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: colors.darkBlue,
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: customText(
+                                  title: "Accept",
+                                  fontSize: 14,
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                            SizedBox(width: 8),
+                            InkWell(
+                              onTap: () {
+                                _respond(request, accept: false);
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 6,
+                                  horizontal: 12,
+                                ),
+                                decoration: BoxDecoration(
+                                  //color: colors.darkBlue,
+                                  border: Border.all(
+                                    color: colors.headingColor ?? Colors.black,
+                                  ),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: customText(
+                                  title: "Reject",
+                                  fontSize: 14,
+                                  color: colors.headingColor ?? Colors.black,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                 ),
               ],
             ),

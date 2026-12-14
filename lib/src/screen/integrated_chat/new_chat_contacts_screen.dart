@@ -5,8 +5,10 @@ import 'package:flutter_contacts/flutter_contacts.dart' show PermissionStatus;
 import 'package:job_circle/custom_icon_url.dart';
 import 'package:job_circle/global.dart';
 import 'package:job_circle/src/constants/colors.dart';
+import 'package:job_circle/src/model/integrated_chat/connection_profile_summary.dart';
 import 'package:job_circle/src/model/integrated_chat/synced_contact_model.dart';
 import 'package:job_circle/src/provider/integrated_chat/integrated_chat_provider.dart';
+import 'package:job_circle/src/screen/integrated_chat/connection_profile_screen.dart';
 import 'package:job_circle/src/screen/integrated_chat/integrated_chat_detail_screen.dart';
 import 'package:job_circle/src/widgets/text/custom_text.dart';
 import 'package:job_circle/src/widgets/text_field/custom_text_fielld_for_all.dart';
@@ -84,6 +86,22 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen>
           title: contact.label,
           avatarUrl: contact.profileImageUrl,
           receiverId: contact.userId!,
+        ),
+      ),
+    );
+  }
+
+  /// My Circle tile tap — same full-profile screen a chat request's
+  /// Received row opens, with the same Chat action this tile's own
+  /// trailing button already shows (an already-connected contact has
+  /// nothing to accept/reject, so that action never appears here).
+  void _openConnectionProfile(SyncedContact contact, AppColors colors) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ConnectionProfileScreen(
+          profile: ConnectionProfileSummary.fromSyncedContact(contact),
+          actionButton: _actionFor(contact, colors),
         ),
       ),
     );
@@ -638,7 +656,10 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen>
   /// ("degree from university"), else nothing.
   Widget? _circleBioLine(SyncedContact contact, AppColors colors) {
     final headline = contact.profileHeadline?.trim();
-    if (headline != null && headline.isNotEmpty) {
+    if (headline != null &&
+        headline.isNotEmpty &&
+        headline != "null" &&
+        headline != "NULL") {
       return customText(
         title: headline,
         fontSize: 12,
@@ -698,6 +719,9 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen>
               ? contact.displayName
               : contact.label);
     return ListTile(
+      onTap: showProfileMedia
+          ? () => _openConnectionProfile(contact, colors)
+          : null,
       leading: CircleAvatar(
         backgroundColor: showProfileMedia
             ? colors.chatIconColor?.withValues(alpha: 0.15)
@@ -813,7 +837,7 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen>
         return _pillButton(
           'Invite',
           background: Colors.transparent,
-          textColor: colors.selectedNavTabColor,
+          textColor: Constants.darkBlue,
           onTap: () => _invite(contact),
           outlined: true,
         );

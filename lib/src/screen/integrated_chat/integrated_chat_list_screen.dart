@@ -767,6 +767,29 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen>
                           maxlines: 1,
                           overflow: TextOverflow.ellipsis,
                         )
+                      : conversation.lastMessageDeletedForEveryone
+                      ? Row(
+                          children: [
+                            Icon(
+                              Icons.block,
+                              size: 13,
+                              color: colors.subTitleColor,
+                            ),
+                            const SizedBox(width: 4),
+                            Expanded(
+                              child: customText(
+                                title:
+                                    conversation.lastMessageSenderId ==
+                                        currentUserId
+                                    ? 'You deleted this message'
+                                    : 'This message was deleted',
+                                color: colors.subTitleColor,
+                                maxlines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        )
                       : Row(
                           children: [
                             if (conversation.lastMessageSenderId ==

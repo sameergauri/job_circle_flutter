@@ -80,9 +80,10 @@ class CustomAppBar extends StatelessWidget implements PreferredSizeWidget {
           },
           icon: CustomNetworkImage(
             imageUrl: CustomIconUrl.settingicon,
-            width: 30,
-            height: 30,
+            width: 20,
+            height: 20,
             defaultIcon: Icons.settings,
+            color: colors.subtitleTextColor,
           ),
         ),
       ],

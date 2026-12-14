@@ -1151,7 +1151,27 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
           break;
         }
       }
-      if (previous == null) return;
+      if (previous == null) {
+        // Not currently loaded into any open conversation's message list
+        // (e.g. that chat was never opened this session, or the message
+        // sits outside the loaded page) — there's no in-memory bubble to
+        // convert to a placeholder, but the Starred screen still has to
+        // drop it immediately if it was starred.
+        final wasStarred = _starredMessages.any(
+          (item) => item.message.id == messageId,
+        );
+        if (wasStarred) {
+          _starredMessages.removeWhere(
+            (item) => item.message.id == messageId,
+          );
+          notifyListeners();
+        }
+        return;
+      }
+      final rawDeletedBy = data['deletedByUserId'] ?? data['deletedBy'];
+      final deletedByUserId = rawDeletedBy is int
+          ? rawDeletedBy
+          : int.tryParse(rawDeletedBy?.toString() ?? '');
       final deleted = ChatMessage(
         id: previous.id,
         clientMessageId: previous.clientMessageId,
@@ -1162,9 +1182,30 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
         createdAt: previous.createdAt,
         deleted: true,
         deletedForEveryone: true,
+        deletedByUserId: deletedByUserId,
         deletedAt: parseUtcTimestamp(data['deletedAt']) ?? DateTime.now(),
       );
       _applyIncomingMessage(deleted);
+
+      // Inbox tile: only touch it when the backend says this deleted
+      // message IS the conversation's current latest one — trusting that
+      // explicit flag instead of re-deriving it locally. Deliberately
+      // leaves lastMessageId/lastMessageSenderId/lastMessageAt/unreadCount
+      // untouched and never reorders the conversation list.
+      if (data['latestMessage'] == true) {
+        final convIndex = _conversations.indexWhere(
+          (c) => c.id == deleted.conversationId,
+        );
+        if (convIndex != -1) {
+          _conversations[convIndex] = _conversations[convIndex].copyWith(
+            lastMessagePreview:
+                data['lastMessagePreview']?.toString() ??
+                'This message was deleted',
+            lastMessageDeletedForEveryone: true,
+          );
+          notifyListeners();
+        }
+      }
       return;
     }
 
@@ -1521,6 +1562,8 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
       lastMessageId: message.id,
       lastMessageSenderId: message.senderId,
       lastMessageStatus: message.status,
+      // A genuinely new message is never a stand-in for a deleted one.
+      lastMessageDeletedForEveryone: false,
       // A genuinely new message always replaces whatever reaction preview
       // was showing — it's no longer the most recent activity.
       clearLastReaction: true,

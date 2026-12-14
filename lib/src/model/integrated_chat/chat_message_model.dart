@@ -75,6 +75,12 @@ class ChatMessage {
   final bool deletedForEveryone;
   final DateTime? deletedAt;
 
+  /// Who deleted this message "for everyone" — null for a "for me"
+  /// delete or when the message isn't deleted at all. Drives "You deleted
+  /// this message" (deletedByUserId == currentUserId) vs "This message
+  /// was deleted" in the bubble.
+  final int? deletedByUserId;
+
   /// Set only when [messageType] is [MessageType.location]. Mutually
   /// exclusive with [contactMetadata].
   final LocationMetadata? locationMetadata;
@@ -121,6 +127,7 @@ class ChatMessage {
     this.deleted = false,
     this.deletedForEveryone = false,
     this.deletedAt,
+    this.deletedByUserId,
     this.locationMetadata,
     this.contactMetadata,
     this.starred = false,
@@ -162,6 +169,7 @@ class ChatMessage {
       deleted: json['deleted'] == true,
       deletedForEveryone: json['deletedForEveryone'] == true,
       deletedAt: parseUtcTimestamp(json['deletedAt']),
+      deletedByUserId: _asInt(json['deletedByUserId'] ?? json['deletedBy']),
       locationMetadata: metadata != null && messageType == MessageType.location
           ? LocationMetadata.fromJson(metadata)
           : null,
@@ -210,6 +218,7 @@ class ChatMessage {
     'deleted': deleted,
     'deletedForEveryone': deletedForEveryone,
     'deletedAt': deletedAt?.toIso8601String(),
+    'deletedByUserId': deletedByUserId,
     'metadata': locationMetadata?.toJson() ?? contactMetadata?.toJson(),
     'starred': starred,
     'starredAt': starredAt?.toIso8601String(),
@@ -283,6 +292,7 @@ class ChatMessage {
     bool? deleted,
     bool? deletedForEveryone,
     DateTime? deletedAt,
+    int? deletedByUserId,
     bool? starred,
     DateTime? starredAt,
     bool? pinned,
@@ -313,6 +323,7 @@ class ChatMessage {
       deleted: deleted ?? this.deleted,
       deletedForEveryone: deletedForEveryone ?? this.deletedForEveryone,
       deletedAt: deletedAt ?? this.deletedAt,
+      deletedByUserId: deletedByUserId ?? this.deletedByUserId,
       status: status ?? this.status,
       createdAt: createdAt,
       locationMetadata: locationMetadata,
@@ -346,4 +357,10 @@ extension ChatMessagePreview on ChatMessage {
         return caption ?? fileName ?? messageType.apiValue;
     }
   }
+}
+
+int? _asInt(dynamic value) {
+  if (value is int) return value;
+  if (value == null) return null;
+  return int.tryParse(value.toString());
 }
