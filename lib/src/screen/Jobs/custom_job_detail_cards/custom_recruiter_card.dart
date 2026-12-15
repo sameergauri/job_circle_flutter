@@ -3,8 +3,12 @@ import 'package:flutter_phone_direct_caller/flutter_phone_direct_caller.dart';
 import 'package:job_circle/custom_icon_url.dart';
 import 'package:job_circle/global.dart';
 import 'package:job_circle/src/constants/colors.dart';
+import 'package:job_circle/src/model/integrated_chat/connect_by_phone_model.dart';
 import 'package:job_circle/src/provider/integrated_chat/integrated_chat_provider.dart';
+import 'package:job_circle/src/screen/integrated_chat/chat_requests_screen.dart';
 import 'package:job_circle/src/screen/integrated_chat/integrated_chat_detail_screen.dart';
+import 'package:job_circle/src/services/integrated_chat/integrated_chat_api_service.dart'
+    show ChatUserNotFoundException;
 import 'package:job_circle/src/widgets/button/custom_call_sms_button.dart';
 import 'package:job_circle/src/widgets/text/custom_text.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -136,24 +140,7 @@ class RecruiterDetailsCard extends StatelessWidget {
                       imageUrl:
                           "https://cdn-icons-png.flaticon.com/128/9821/9821763.png",
                       label: "Chat",
-                      onTap: ()  {
-                       /*  final whatsappUrl =
-                            "whatsapp://send?phone=91$contactNumber";
-                        await launchUrl(Uri.parse(whatsappUrl)); */
-                        openChatWithRecruiter(
-                          context: context,
-                          recruiterId: recruiterid,
-                          recruiterName: recruiterName,
-                        );
-                        /*  ChatUtils.startChatWithRecruiter(
-                          context: context,
-                          recruiterId: contactNumber
-                              .toString()
-                              .toString(), // Ensure String
-                          recruiterName: recruiterName,
-                          jobTitle: jobTitle, // Optional
-                        ); */
-                      },
+                      onTap: () => _handleChatByPhone(context),
                     ),
                   ],
                 ),
@@ -165,51 +152,336 @@ class RecruiterDetailsCard extends StatelessWidget {
     );
   }
 
-  Future<void> openChatWithRecruiter({
-    required BuildContext context,
-    required int recruiterId,
-    required String recruiterName,
-    String? recruiterAvatar,
-    int? jobId,
-  }) async {
-    // Loading indicator dikhayein
+  /// Tapping "Chat" — connects to this recruiter purely by phone number
+  /// via `POST /api/v1/chat/connect-by-phone`, then routes to whichever
+  /// outcome the backend reports (already connected, request just sent /
+  /// already pending, or the recruiter already sent a request of their
+  /// own) with a polished dialog for each.
+  Future<void> _handleChatByPhone(BuildContext context) async {
     showDialog(
       context: context,
       barrierDismissible: false,
       builder: (_) => const Center(child: CircularProgressIndicator()),
     );
 
+    ConnectByPhoneResponse? response;
+    Object? error;
     try {
-      // 1. Backend se (ya naya banakar) direct conversation fetch karein
-      final conversation = await context
-          .read<IntegratedChatProvider>()
-          .startDirectConversation(targetUserId: recruiterId, jobId: jobId);
-
-      if (context.mounted) {
-        Navigator.pop(context); // Dialog close karein
-
-        // 2. Chat screen par navigate karein
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => IntegratedChatDetailScreen(
-              conversationId: conversation.id,
-              title: recruiterName,
-              avatarUrl: recruiterAvatar,
-              receiverId: recruiterId,
-              jobId: jobId,
-            ),
-          ),
-        );
-      }
+      response = await context.read<IntegratedChatProvider>().connectByPhone(
+        phone: contactNumber.toString(),
+      );
     } catch (e) {
-      if (context.mounted) {
-        Navigator.pop(context);
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Failed to open chat: $e')));
-      }
+      error = e;
     }
+
+    if (!context.mounted) return;
+    Navigator.pop(context);
+
+    if (error != null) {
+      _showConnectErrorDialog(context, error);
+      return;
+    }
+
+    switch (response!.action) {
+      case ConnectByPhoneAction.openChat:
+        _openChatDetail(
+          context,
+          conversationId:
+              response.conversationId ?? response.conversation?.id ?? 0,
+          targetUserId: response.targetUserId,
+          targetName: response.targetName ?? recruiterName,
+          targetAvatar: _resolvedAvatarUrl(response.targetProfileImageUrl),
+        );
+        break;
+      case ConnectByPhoneAction.requestSent:
+        _showRequestSentDialog(context, response);
+        break;
+      case ConnectByPhoneAction.requestReceived:
+        _showRequestReceivedDialog(context, response);
+        break;
+    }
+  }
+
+  /// Prefers the backend's own [targetProfileImageUrl]; falls back to this
+  /// job's already-known recruiter photo (same resolution the leading
+  /// avatar above already uses) so the dialog never shows a blank image
+  /// just because the backend happened to omit one.
+  String? _resolvedAvatarUrl(String? targetProfileImageUrl) {
+    if (targetProfileImageUrl != null && targetProfileImageUrl.isNotEmpty) {
+      return targetProfileImageUrl;
+    }
+    return profilepic != " " ? "${GlobalConstants.Image_url}$profilepic" : null;
+  }
+
+  void _openChatDetail(
+    BuildContext context, {
+    required int conversationId,
+    required int targetUserId,
+    required String targetName,
+    String? targetAvatar,
+  }) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => IntegratedChatDetailScreen(
+          conversationId: conversationId,
+          title: targetName,
+          avatarUrl: targetAvatar,
+          receiverId: targetUserId,
+        ),
+      ),
+    );
+  }
+
+  Widget _dialogAvatar(String? avatarUrl) {
+    return CircleAvatar(
+      radius: 32,
+      backgroundColor: Constants.lightdull,
+      backgroundImage:
+          (avatarUrl != null && avatarUrl.isNotEmpty && avatarUrl != "null")
+          ? NetworkImage(GlobalConstants.Image_url + avatarUrl)
+          : const NetworkImage(CustomIconUrl.usericon) as ImageProvider,
+    );
+  }
+
+  /// 404 `CHAT_USER_NOT_FOUND` gets its own clean Hindi message; every
+  /// other failure (400 validation, network, etc.) shows the backend's own
+  /// message as-is. Either way, only a single Cancel action.
+  void _showConnectErrorDialog(BuildContext context, Object error) {
+    final colors = context.appColors;
+    final isNotFound = error is ChatUserNotFoundException;
+    final message = error.toString().replaceFirst('Exception: ', '');
+    showDialog(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: colors.bottomsheetbgColor,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 56,
+              height: 56,
+              decoration: BoxDecoration(
+                color: (isNotFound ? Colors.blueGrey : Colors.redAccent)
+                    .withValues(alpha: 0.12),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                isNotFound ? Icons.info_outline : Icons.error_outline,
+                color: isNotFound ? Colors.blueGrey : Colors.redAccent,
+                size: 28,
+              ),
+            ),
+            const SizedBox(height: 16),
+            customText(
+              title: message,
+              textAlign: TextAlign.center,
+              color: colors.headingColor,
+              fontWeight: FontWeight.w600,
+            ),
+          ],
+        ),
+        actionsAlignment: MainAxisAlignment.end,
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: customText(title: 'Cancel', color: colors.subTitleColor),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Covers both `alreadyPending == false` (just sent) and `== true`
+  /// (already pending) — same layout, different title/body text — with a
+  /// primary action that opens [ChatRequestsScreen]'s Sent tab directly.
+  void _showRequestSentDialog(
+    BuildContext context,
+    ConnectByPhoneResponse response,
+  ) {
+    final colors = context.appColors;
+    final alreadyPending = response.alreadyPending;
+    final name = response.targetName ?? recruiterName;
+    final avatarUrl = _resolvedAvatarUrl(response.targetProfileImageUrl);
+    showDialog(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: colors.bottomsheetbgColor,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _dialogAvatar(avatarUrl),
+            const SizedBox(height: 14),
+            customText(
+              title: alreadyPending
+                  ? 'Request Already Sent'
+                  : 'Chat Request Sent',
+              fontSize: 16,
+              fontWeight: FontWeight.bold,
+              color: colors.headingColor,
+            ),
+            const SizedBox(height: 8),
+            customText(
+              title: alreadyPending
+                  ? '$name already has a pending chat request from you.'
+                  : 'Your chat request has been sent to $name. You\'ll be notified once they accept.',
+              textAlign: TextAlign.center,
+              color: colors.subTitleColor,
+            ),
+          ],
+        ),
+        actionsAlignment: MainAxisAlignment.end,
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: customText(title: 'Cancel', color: colors.subTitleColor),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              Navigator.pop(dialogContext);
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => const ChatRequestsScreen(initialTabIndex: 1),
+                ),
+              );
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Constants.darkBlue,
+              foregroundColor: Colors.white,
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              textStyle: const TextStyle(fontSize: 13),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            child: const Text('View Request'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// This recruiter already sent the signed-in user a request —
+  /// Accept/Decline reuse the exact same
+  /// `POST /requests/{id}/respond` flow as [ChatRequestsScreen]'s own
+  /// Received tab.
+  void _showRequestReceivedDialog(
+    BuildContext context,
+    ConnectByPhoneResponse response,
+  ) {
+    final colors = context.appColors;
+    final requestId = response.requestId;
+    final name = response.targetName ?? recruiterName;
+    final avatarUrl = _resolvedAvatarUrl(response.targetProfileImageUrl);
+
+    showDialog(
+      context: context,
+      builder: (dialogContext) {
+        var busy = false;
+        return StatefulBuilder(
+          builder: (dialogContext, setDialogState) {
+            Future<void> respond(bool accept) async {
+              if (requestId == null || busy) return;
+              setDialogState(() => busy = true);
+              try {
+                final result = await context
+                    .read<IntegratedChatProvider>()
+                    .respondToRequest(requestId: requestId, accept: accept);
+                if (dialogContext.mounted) Navigator.pop(dialogContext);
+                if (accept && context.mounted) {
+                  _openChatDetail(
+                    context,
+                    conversationId:
+                        result.conversationId ?? result.conversation?.id ?? 0,
+                    targetUserId: response.targetUserId,
+                    targetName: name,
+                    targetAvatar: avatarUrl,
+                  );
+                }
+              } catch (e) {
+                setDialogState(() => busy = false);
+                if (dialogContext.mounted) {
+                  ScaffoldMessenger.of(dialogContext).showSnackBar(
+                    SnackBar(content: Text('Could not respond: $e')),
+                  );
+                }
+              }
+            }
+
+            return AlertDialog(
+              backgroundColor: colors.bottomsheetbgColor,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _dialogAvatar(avatarUrl),
+                  const SizedBox(height: 14),
+                  customText(
+                    title: name,
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: colors.headingColor,
+                  ),
+                  const SizedBox(height: 8),
+                  customText(
+                    title: 'This user already sent you a chat request',
+                    textAlign: TextAlign.center,
+                    color: colors.subTitleColor,
+                  ),
+                ],
+              ),
+              actionsAlignment: MainAxisAlignment.end,
+              actions: busy
+                  ? [
+                      const Padding(
+                        padding: EdgeInsets.all(8),
+                        child: SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                      ),
+                    ]
+                  : [
+                      TextButton(
+                        onPressed: () => Navigator.pop(dialogContext),
+                        child: customText(
+                          title: 'Cancel',
+                          color: colors.subTitleColor,
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () => respond(false),
+                        child: customText(
+                          title: 'Decline',
+                          color: Colors.redAccent,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      ElevatedButton(
+                        onPressed: () => respond(true),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Constants.darkBlue,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        child: const Text('Accept'),
+                      ),
+                    ],
+            );
+          },
+        );
+      },
+    );
   }
 
   Future<void> _handleCallPermission(BuildContext context) async {

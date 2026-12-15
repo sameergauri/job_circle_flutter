@@ -16,6 +16,7 @@ import 'package:job_circle/src/model/integrated_chat/chat_message_metadata.dart'
 import 'package:job_circle/src/model/integrated_chat/chat_message_model.dart';
 import 'package:job_circle/src/model/integrated_chat/quick_reply_model.dart';
 import 'package:job_circle/src/provider/integrated_chat/integrated_chat_provider.dart';
+import 'package:job_circle/src/screen/integrated_chat/chat_avatar.dart';
 import 'package:job_circle/src/screen/integrated_chat/chat_label_sheets.dart';
 import 'package:job_circle/src/screen/integrated_chat/contact_picker_screen.dart';
 import 'package:job_circle/src/screen/integrated_chat/forward_message_screen.dart';
@@ -403,7 +404,8 @@ List<_MessageBlock> _parseMessageBlocks(String text) {
       final bulletLines = <String>[];
       while (i < rawLines.length) {
         final t = rawLines[i].trimLeft();
-        if (t.startsWith(r'\- ') || !(t.startsWith('- ') || t.startsWith('• '))) {
+        if (t.startsWith(r'\- ') ||
+            !(t.startsWith('- ') || t.startsWith('• '))) {
           break;
         }
         bulletLines.add(t.substring(2));
@@ -1021,6 +1023,7 @@ class IntegratedChatDetailScreen extends StatefulWidget {
   final int conversationId;
   final String title;
   final String? avatarUrl;
+  final String? gender;
   final int receiverId;
   final int? jobId;
 
@@ -1037,6 +1040,7 @@ class IntegratedChatDetailScreen extends StatefulWidget {
     required this.title,
     required this.receiverId,
     this.avatarUrl,
+    this.gender,
     this.jobId,
     this.jumpToMessage,
   });
@@ -3682,29 +3686,12 @@ class _IntegratedChatDetailScreenState
                   ? _buildInlineSearchTitle(colors)
                   : Row(
                       children: [
-                        CircleAvatar(
+                        ChatAvatar(
                           radius: 18,
-                          backgroundColor: chatAvatarColorFor(
-                            widget.conversationId,
-                          ).withValues(alpha: 0.18),
-                          backgroundImage:
-                              (widget.avatarUrl != null &&
-                                  widget.avatarUrl!.isNotEmpty)
-                              ? NetworkImage(widget.avatarUrl!)
-                              : null,
-                          child:
-                              (widget.avatarUrl == null ||
-                                  widget.avatarUrl!.isEmpty)
-                              ? customText(
-                                  title: widget.title.isNotEmpty
-                                      ? widget.title[0].toUpperCase()
-                                      : '?',
-                                  color: chatAvatarColorFor(
-                                    widget.conversationId,
-                                  ),
-                                  fontWeight: FontWeight.bold,
-                                )
-                              : null,
+                          avatarUrl: widget.avatarUrl,
+                          gender: widget.gender,
+                          title: widget.title,
+                          colorSeed: widget.conversationId,
                         ),
                         const SizedBox(width: 10),
                         Expanded(
@@ -3897,8 +3884,15 @@ class _IntegratedChatDetailScreenState
                                         )
                                       : (message.clientMessageId ==
                                                 _flashMessageId
-                                            ? colors.selectedNavTabColor
-                                                  ?.withValues(alpha: 0.15)
+                                            // selectedNavTabColor resolves to
+                                            // a near-black card color in dark
+                                            // mode, making this flash
+                                            // invisible there — darkBlue is
+                                            // the same vivid blue in both
+                                            // themes, so it stays visible.
+                                            ? colors.darkBlue?.withValues(
+                                                alpha: 0.15,
+                                              )
                                             : null),
                                   child: _SwipeToReply(
                                     onReply: () => _startReply(message),

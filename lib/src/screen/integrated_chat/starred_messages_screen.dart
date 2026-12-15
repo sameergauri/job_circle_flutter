@@ -1,17 +1,23 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:job_circle/custom_icon_url.dart';
 import 'package:job_circle/src/constants/colors.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_enums.dart';
+import 'package:job_circle/src/model/integrated_chat/chat_message_metadata.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_message_model.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_starred_message_model.dart';
 import 'package:job_circle/src/provider/integrated_chat/integrated_chat_provider.dart';
+import 'package:job_circle/src/screen/integrated_chat/chat_avatar.dart';
 import 'package:job_circle/src/screen/integrated_chat/integrated_chat_detail_screen.dart';
 import 'package:job_circle/src/services/integrated_chat/integrated_chat_api_service.dart';
 import 'package:job_circle/src/widgets/custom_network_image.dart';
 import 'package:job_circle/src/widgets/text/custom_text.dart';
+import 'package:open_file/open_file.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 
 /// Every message the user has starred, across every conversation —
@@ -30,6 +36,16 @@ class _StarredMessagesScreenState extends State<StarredMessagesScreen> {
   bool _isSearching = false;
   Timer? _searchDebounce;
 
+  // ---- Voice message playback (same single-shared-player pattern as the
+  // chat detail screen's in-app audio player). ----
+  final AudioPlayer _audioPlayer = AudioPlayer();
+  String? _playingMessageId;
+  PlayerState _playerState = PlayerState.stopped;
+  Duration _playbackPosition = Duration.zero;
+  Duration _playbackDuration = Duration.zero;
+  final Set<String> _preparingAudioIds = {};
+  final Set<String> _downloadingMessageIds = {};
+
   @override
   void initState() {
     super.initState();
@@ -38,6 +54,26 @@ class _StarredMessagesScreenState extends State<StarredMessagesScreen> {
     });
     _scrollController.addListener(_onScroll);
     _searchController.addListener(_onSearchChanged);
+
+    _audioPlayer.onPlayerStateChanged.listen((state) {
+      if (!mounted) return;
+      setState(() => _playerState = state);
+    });
+    _audioPlayer.onPositionChanged.listen((position) {
+      if (!mounted) return;
+      setState(() => _playbackPosition = position);
+    });
+    _audioPlayer.onDurationChanged.listen((duration) {
+      if (!mounted) return;
+      setState(() => _playbackDuration = duration);
+    });
+    _audioPlayer.onPlayerComplete.listen((_) {
+      if (!mounted) return;
+      setState(() {
+        _playerState = PlayerState.stopped;
+        _playbackPosition = Duration.zero;
+      });
+    });
   }
 
   @override
@@ -45,7 +81,264 @@ class _StarredMessagesScreenState extends State<StarredMessagesScreen> {
     _searchDebounce?.cancel();
     _scrollController.dispose();
     _searchController.dispose();
+    _audioPlayer.dispose();
     super.dispose();
+  }
+
+  bool _isLocalFile(String path) {
+    if (path.startsWith('http://') || path.startsWith('https://')) return false;
+    return File(path).existsSync();
+  }
+
+  Future<void> _toggleAudioPlayback(ChatMessage message) async {
+    final isLoaded = _playingMessageId == message.clientMessageId;
+    if (isLoaded && _playerState == PlayerState.playing) {
+      await _audioPlayer.pause();
+      return;
+    }
+    if (isLoaded && _playerState == PlayerState.paused) {
+      await _audioPlayer.resume();
+      return;
+    }
+
+    final mediaUrl = message.mediaUrl;
+    if (mediaUrl == null) return;
+
+    String? localPath;
+    if (_isLocalFile(mediaUrl)) {
+      localPath = mediaUrl;
+    } else {
+      if (_preparingAudioIds.contains(message.clientMessageId)) return;
+      setState(() => _preparingAudioIds.add(message.clientMessageId));
+      try {
+        final dir = await getTemporaryDirectory();
+        final savePath = '${dir.path}/voice_${message.clientMessageId}.m4a';
+        final cached = File(savePath);
+        if (await cached.exists()) {
+          localPath = savePath;
+        } else {
+          final resolvedUrl = IntegratedChatApiService.resolveMediaUrl(
+            mediaUrl,
+          );
+          final file = await IntegratedChatApiService.downloadFile(
+            mediaUrl: resolvedUrl,
+            savePath: savePath,
+          );
+          localPath = file.path;
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Could not play voice message: $e')),
+          );
+        }
+      } finally {
+        if (mounted) {
+          setState(() => _preparingAudioIds.remove(message.clientMessageId));
+        }
+      }
+    }
+
+    if (localPath == null || !mounted) return;
+    setState(() {
+      _playingMessageId = message.clientMessageId;
+      _playbackPosition = Duration.zero;
+      _playbackDuration = Duration(seconds: message.durationSeconds ?? 0);
+    });
+    await _audioPlayer.play(DeviceFileSource(localPath));
+  }
+
+  Future<void> _openAttachment(ChatMessage message) async {
+    final mediaUrl = message.mediaUrl;
+    if (mediaUrl == null) return;
+
+    if (_isLocalFile(mediaUrl)) {
+      await OpenFile.open(mediaUrl);
+      return;
+    }
+
+    if (_downloadingMessageIds.contains(message.clientMessageId)) return;
+    setState(() => _downloadingMessageIds.add(message.clientMessageId));
+
+    try {
+      final resolvedUrl = IntegratedChatApiService.resolveMediaUrl(mediaUrl);
+      final dir = await getTemporaryDirectory();
+      final fileName = message.fileName ?? resolvedUrl.split('/').last;
+      final savePath = '${dir.path}/$fileName';
+      final file = await IntegratedChatApiService.downloadFile(
+        mediaUrl: resolvedUrl,
+        savePath: savePath,
+      );
+      await OpenFile.open(file.path);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Could not open file: $e')));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _downloadingMessageIds.remove(message.clientMessageId));
+      }
+    }
+  }
+
+  void _openImagePreview(String url) {
+    showDialog(
+      context: context,
+      builder: (_) => Dialog(
+        backgroundColor: Colors.black,
+        insetPadding: const EdgeInsets.all(8),
+        child: InteractiveViewer(
+          child: Image.network(
+            url,
+            headers: IntegratedChatApiService.authHeadersForMedia(),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showContactDetailsSheet(ContactMetadata? contact) async {
+    if (contact == null) return;
+    final colors = context.appColors;
+    await showModalBottomSheet(
+      context: context,
+      backgroundColor: colors.bottomsheetbgColor,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (sheetContext) {
+        return SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 28,
+                      backgroundColor: colors.chatIconColor?.withValues(
+                        alpha: 0.15,
+                      ),
+                      child: Text(
+                        contact.fullName.isNotEmpty
+                            ? contact.fullName[0].toUpperCase()
+                            : '?',
+                        style: TextStyle(
+                          color: colors.chatIconColor,
+                          fontSize: 22,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: customText(
+                        title: contact.fullName,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: colors.headingColor,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                for (final phone
+                    in contact.phones.isNotEmpty
+                        ? contact.phones
+                        : [contact.phone])
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.phone,
+                          size: 18,
+                          color: colors.chatIconColor,
+                        ),
+                        const SizedBox(width: 10),
+                        customText(title: phone, color: colors.headingColor),
+                      ],
+                    ),
+                  ),
+                if (contact.email != null && contact.email!.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.email_outlined,
+                          size: 18,
+                          color: colors.chatIconColor,
+                        ),
+                        const SizedBox(width: 10),
+                        customText(
+                          title: contact.email!,
+                          color: colors.headingColor,
+                        ),
+                      ],
+                    ),
+                  ),
+                if (contact.organization != null &&
+                    contact.organization!.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.business_outlined,
+                          size: 18,
+                          color: colors.chatIconColor,
+                        ),
+                        const SizedBox(width: 10),
+                        customText(
+                          title: contact.organization!,
+                          color: colors.headingColor,
+                        ),
+                      ],
+                    ),
+                  ),
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: () async {
+                      final saved = await context
+                          .read<IntegratedChatProvider>()
+                          .saveSharedContactToDevice(contact);
+                      if (!sheetContext.mounted) return;
+                      Navigator.pop(sheetContext);
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            saved
+                                ? 'Saved to phone contacts'
+                                : 'Could not save contact',
+                          ),
+                        ),
+                      );
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: colors.selectedNavTabColor,
+                      foregroundColor: colors.buttonTextColor,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      elevation: 0,
+                    ),
+                    child: const Text('Save Contact'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   void _onScroll() {
@@ -120,6 +413,7 @@ class _StarredMessagesScreenState extends State<StarredMessagesScreen> {
           title: item.conversationTitle,
           receiverId: item.peerUserId ?? 0,
           avatarUrl: item.peerProfilePic,
+          gender: item.peerGender,
           jumpToMessage: item.message,
         ),
       ),
@@ -221,7 +515,32 @@ class _StarredMessagesScreenState extends State<StarredMessagesScreen> {
                 );
               }
               final item = provider.starredMessages[index];
-              return _StarredRow(item: item, onTap: () => _openInChat(item));
+              final clientMessageId = item.message.clientMessageId;
+              return _StarredRow(
+                item: item,
+                onTap: () => _openInChat(item),
+                isAudioLoaded: _playingMessageId == clientMessageId,
+                isAudioPlaying:
+                    _playingMessageId == clientMessageId &&
+                    _playerState == PlayerState.playing,
+                isAudioPreparing: _preparingAudioIds.contains(clientMessageId),
+                isDownloading: _downloadingMessageIds.contains(
+                  clientMessageId,
+                ),
+                audioPosition: _playingMessageId == clientMessageId
+                    ? _playbackPosition
+                    : Duration.zero,
+                audioDuration: _playingMessageId == clientMessageId
+                    ? _playbackDuration
+                    : Duration.zero,
+                onToggleAudioPlay: () =>
+                    _toggleAudioPlayback(item.message),
+                onSeekAudio: (position) => _audioPlayer.seek(position),
+                onTapImage: _openImagePreview,
+                onTapAttachment: () => _openAttachment(item.message),
+                onTapContact: () =>
+                    _showContactDetailsSheet(item.message.contactMetadata),
+              );
             },
           );
         },
@@ -269,19 +588,53 @@ class _StarredMessagesScreenState extends State<StarredMessagesScreen> {
 class _StarredRow extends StatelessWidget {
   final StarredMessageItem item;
   final VoidCallback onTap;
+  final bool isAudioLoaded;
+  final bool isAudioPlaying;
+  final bool isAudioPreparing;
+  final bool isDownloading;
+  final Duration audioPosition;
+  final Duration audioDuration;
+  final VoidCallback onToggleAudioPlay;
+  final ValueChanged<Duration> onSeekAudio;
+  final ValueChanged<String> onTapImage;
+  final VoidCallback onTapAttachment;
+  final VoidCallback onTapContact;
 
-  const _StarredRow({required this.item, required this.onTap});
+  const _StarredRow({
+    required this.item,
+    required this.onTap,
+    required this.isAudioLoaded,
+    required this.isAudioPlaying,
+    required this.isAudioPreparing,
+    required this.isDownloading,
+    required this.audioPosition,
+    required this.audioDuration,
+    required this.onToggleAudioPlay,
+    required this.onSeekAudio,
+    required this.onTapImage,
+    required this.onTapAttachment,
+    required this.onTapContact,
+  });
 
-  String _dateLabel() =>
-      DateFormat('dd/MM/yy').format(item.message.createdAt.toLocal());
+  /// Today's messages show the send/receive time; the past week shows
+  /// "Yesterday" or the weekday name; anything older keeps the plain date.
+  String _dateLabel() {
+    final dt = item.message.createdAt.toLocal();
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final that = DateTime(dt.year, dt.month, dt.day);
+    final diff = today.difference(that).inDays;
+    if (diff == 0) return DateFormat('h:mm a').format(dt);
+    if (diff == 1) return 'Yesterday';
+    if (diff <= 6) return DateFormat('EEEE').format(dt);
+    return DateFormat('dd MMM yyyy').format(dt);
+  }
 
   @override
   Widget build(BuildContext context) {
     final colors = context.appColors;
     final avatarUrl = item.sentByMe ? null : item.senderProfilePic;
-    final initials = item.senderName.isNotEmpty
-        ? item.senderName[0].toUpperCase()
-        : '?';
+    final gender = item.sentByMe ? null : item.senderGender;
 
     return InkWell(
       onTap: onTap,
@@ -292,22 +645,12 @@ class _StarredRow extends StatelessWidget {
           children: [
             Row(
               children: [
-                CircleAvatar(
+                ChatAvatar(
                   radius: 14,
-                  backgroundColor: colors.chatAccentColor?.withValues(
-                    alpha: 0.15,
-                  ),
-                  backgroundImage: (avatarUrl != null && avatarUrl.isNotEmpty)
-                      ? NetworkImage(avatarUrl)
-                      : null,
-                  child: (avatarUrl == null || avatarUrl.isEmpty)
-                      ? customText(
-                          title: initials,
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                          color: colors.chatAccentColor,
-                        )
-                      : null,
+                  avatarUrl: avatarUrl,
+                  gender: gender,
+                  title: item.senderName,
+                  color: colors.chatAccentColor,
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -335,16 +678,25 @@ class _StarredRow extends StatelessWidget {
             ),
             const SizedBox(height: 6),
             Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
+              // mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                Expanded(
-                  child: _StarredBubblePreview(
-                    message: item.message,
-                    isMe: item.sentByMe,
-                  ),
+                _StarredBubblePreview(
+                  message: item.message,
+                  isMe: item.sentByMe,
+                  isAudioLoaded: isAudioLoaded,
+                  isAudioPlaying: isAudioPlaying,
+                  isAudioPreparing: isAudioPreparing,
+                  isDownloading: isDownloading,
+                  audioPosition: audioPosition,
+                  audioDuration: audioDuration,
+                  onToggleAudioPlay: onToggleAudioPlay,
+                  onSeekAudio: onSeekAudio,
+                  onTapImage: onTapImage,
+                  onTapAttachment: onTapAttachment,
+                  onTapContact: onTapContact,
                 ),
-                const SizedBox(width: 8),
-                CircleAvatar(
+                // const SizedBox(width: 8),
+                /* CircleAvatar(
                   radius: 15,
                   backgroundColor: colors.bottomsheerCard1Color,
                   child: Icon(
@@ -352,7 +704,7 @@ class _StarredRow extends StatelessWidget {
                     size: 16,
                     color: colors.chatAccentColor,
                   ),
-                ),
+                ), */
               ],
             ),
           ],
@@ -362,17 +714,43 @@ class _StarredRow extends StatelessWidget {
   }
 }
 
-/// Read-only message-bubble preview used on the Starred screen — a sent
-/// bubble uses the appbar/theme surface color here instead of the chat
-/// detail screen's own green sent-bubble color, since this screen has no
-/// wallpaper backdrop for that green to sit against. Doesn't support any
-/// interaction of its own (tapping the whole row jumps to the real
-/// conversation instead, where every normal action is still available).
+/// Message-bubble preview used on the Starred screen — a sent bubble uses
+/// the appbar/theme surface color here instead of the chat detail screen's
+/// own green sent-bubble color, since this screen has no wallpaper backdrop
+/// for that green to sit against. Audio plays in place, image/document
+/// previews open in place, and a contact preview opens its details sheet —
+/// tapping anywhere else in the row (avatar, name, text bubble) still jumps
+/// to the real conversation, same as before.
 class _StarredBubblePreview extends StatelessWidget {
   final ChatMessage message;
   final bool isMe;
+  final bool isAudioLoaded;
+  final bool isAudioPlaying;
+  final bool isAudioPreparing;
+  final bool isDownloading;
+  final Duration audioPosition;
+  final Duration audioDuration;
+  final VoidCallback onToggleAudioPlay;
+  final ValueChanged<Duration> onSeekAudio;
+  final ValueChanged<String> onTapImage;
+  final VoidCallback onTapAttachment;
+  final VoidCallback onTapContact;
 
-  const _StarredBubblePreview({required this.message, required this.isMe});
+  const _StarredBubblePreview({
+    required this.message,
+    required this.isMe,
+    required this.isAudioLoaded,
+    required this.isAudioPlaying,
+    required this.isAudioPreparing,
+    required this.isDownloading,
+    required this.audioPosition,
+    required this.audioDuration,
+    required this.onToggleAudioPlay,
+    required this.onSeekAudio,
+    required this.onTapImage,
+    required this.onTapAttachment,
+    required this.onTapContact,
+  });
 
   Color _bubbleColor(AppColors colors) => isMe
       ? (colors.appbarColor ?? Colors.grey.shade200)
@@ -405,6 +783,12 @@ class _StarredBubblePreview extends StatelessWidget {
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
+  String _formatDuration(Duration d) {
+    final minutes = d.inMinutes.toString().padLeft(2, '0');
+    final seconds = (d.inSeconds % 60).toString().padLeft(2, '0');
+    return '$minutes:$seconds';
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.appColors;
@@ -424,11 +808,14 @@ class _StarredBubblePreview extends StatelessWidget {
       final resolvedUrl = (url != null && url.isNotEmpty)
           ? IntegratedChatApiService.resolveMediaUrl(url)
           : null;
-      content = ClipRRect(
-        borderRadius: BorderRadius.circular(8),
-        child: resolvedUrl != null
-            ? RetryableChatImage(url: resolvedUrl, width: 140)
-            : const SizedBox(width: 140, height: 90),
+      content = GestureDetector(
+        onTap: resolvedUrl != null ? () => onTapImage(resolvedUrl) : null,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: resolvedUrl != null
+              ? RetryableChatImage(url: resolvedUrl, width: 140)
+              : const SizedBox(width: 140, height: 90),
+        ),
       );
     } else if (message.messageType == MessageType.location) {
       content = Row(
@@ -448,21 +835,24 @@ class _StarredBubblePreview extends StatelessWidget {
         ],
       );
     } else if (message.messageType == MessageType.contact) {
-      content = Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.person, size: 16, color: textColor),
-          const SizedBox(width: 6),
-          Flexible(
-            child: customText(
-              title: message.contactMetadata?.fullName ?? 'Contact',
-              color: textColor,
-              fontSize: 13,
-              maxlines: 1,
-              overflow: TextOverflow.ellipsis,
+      content = GestureDetector(
+        onTap: onTapContact,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.person, size: 16, color: textColor),
+            const SizedBox(width: 6),
+            Flexible(
+              child: customText(
+                title: message.contactMetadata?.fullName ?? 'Contact',
+                color: textColor,
+                fontSize: 13,
+                maxlines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       );
     } else if (message.messageType == MessageType.text) {
       content = customText(
@@ -472,34 +862,128 @@ class _StarredBubblePreview extends StatelessWidget {
         maxlines: 3,
         overflow: TextOverflow.ellipsis,
       );
-    } else {
-      content = Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(_fileIcon(), size: 18, color: textColor),
-          const SizedBox(width: 6),
-          Flexible(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                customText(
-                  title: message.fileName ?? message.messageType.apiValue,
-                  color: textColor,
-                  fontSize: 12,
-                  maxlines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                if (message.fileSizeBytes != null)
-                  customText(
-                    title: _formatSize(message.fileSizeBytes!),
-                    color: textColor.withValues(alpha: 0.7),
-                    fontSize: 10,
+    } else if (message.messageType == MessageType.audio) {
+      final total = audioDuration > Duration.zero
+          ? audioDuration
+          : Duration(seconds: message.durationSeconds ?? 0);
+      final sliderMax = total.inMilliseconds > 0
+          ? total.inMilliseconds.toDouble()
+          : 1.0;
+      final sliderValue = isAudioLoaded
+          ? audioPosition.inMilliseconds.clamp(0, sliderMax.toInt()).toDouble()
+          : 0.0;
+      content = SizedBox(
+        width: 180,
+        child: Row(
+          children: [
+            isAudioPreparing
+                ? Padding(
+                    padding: const EdgeInsets.all(6),
+                    child: SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: textColor,
+                      ),
+                    ),
+                  )
+                : IconButton(
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(),
+                    icon: Icon(
+                      isAudioPlaying
+                          ? Icons.pause_circle_filled_rounded
+                          : Icons.play_circle_fill_rounded,
+                      size: 30,
+                      color: textColor,
+                    ),
+                    onPressed: onToggleAudioPlay,
                   ),
-              ],
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      trackHeight: 2,
+                      thumbShape: const RoundSliderThumbShape(
+                        enabledThumbRadius: 4,
+                      ),
+                      overlayShape: SliderComponentShape.noOverlay,
+                    ),
+                    child: Slider(
+                      value: sliderValue,
+                      max: sliderMax,
+                      activeColor: textColor,
+                      inactiveColor: textColor.withValues(alpha: 0.3),
+                      onChanged: isAudioLoaded
+                          ? (value) => onSeekAudio(
+                              Duration(milliseconds: value.toInt()),
+                            )
+                          : null,
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: customText(
+                      title: _formatDuration(
+                        isAudioLoaded ? audioPosition : total,
+                      ),
+                      fontSize: 9,
+                      color: textColor.withValues(alpha: 0.8),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
+      );
+    } else {
+      content = GestureDetector(
+        onTap: onTapAttachment,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            isDownloading
+                ? Padding(
+                    padding: const EdgeInsets.all(2),
+                    child: SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: textColor,
+                      ),
+                    ),
+                  )
+                : Icon(_fileIcon(), size: 18, color: textColor),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  customText(
+                    title: message.fileName ?? message.messageType.apiValue,
+                    color: textColor,
+                    fontSize: 12,
+                    maxlines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (message.fileSizeBytes != null)
+                    customText(
+                      title: _formatSize(message.fileSizeBytes!),
+                      color: textColor.withValues(alpha: 0.7),
+                      fontSize: 10,
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
       );
     }
 
@@ -516,7 +1000,7 @@ class _StarredBubblePreview extends StatelessWidget {
           content,
           const SizedBox(height: 4),
           Row(
-            mainAxisSize: MainAxisSize.min,
+            // mainAxisSize: MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
               Icon(

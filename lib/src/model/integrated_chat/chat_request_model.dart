@@ -22,6 +22,12 @@ class IncomingChatRequest {
   final int connectionCount;
   final int mutualConnectionCount;
 
+  /// Optional note the sender attached when the request was created (e.g.
+  /// via `connect-by-phone`'s optional `message`, max 500 chars) — null on
+  /// older requests that never had one, and on every request card this
+  /// must keep rendering fine either way.
+  final String? message;
+
   const IncomingChatRequest({
     required this.requestId,
     required this.senderId,
@@ -39,6 +45,7 @@ class IncomingChatRequest {
     this.state,
     this.connectionCount = 0,
     this.mutualConnectionCount = 0,
+    this.message,
   });
 
   factory IncomingChatRequest.fromJson(Map<String, dynamic> json) {
@@ -67,6 +74,7 @@ class IncomingChatRequest {
       state: json['state']?.toString(),
       connectionCount: _asInt(json['connectionCount']) ?? 0,
       mutualConnectionCount: _asInt(json['mutualConnectionCount']) ?? 0,
+      message: json['message']?.toString(),
     );
   }
 }

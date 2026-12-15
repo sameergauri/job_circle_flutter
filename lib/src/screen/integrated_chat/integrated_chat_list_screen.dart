@@ -8,10 +8,11 @@ import 'package:job_circle/src/model/integrated_chat/chat_conversation_model.dar
 import 'package:job_circle/src/model/integrated_chat/chat_enums.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_label_model.dart';
 import 'package:job_circle/src/provider/integrated_chat/integrated_chat_provider.dart';
+import 'package:job_circle/src/screen/integrated_chat/chat_avatar.dart';
 import 'package:job_circle/src/screen/integrated_chat/chat_label_sheets.dart';
 import 'package:job_circle/src/screen/integrated_chat/chat_settings_screen.dart';
 import 'package:job_circle/src/screen/integrated_chat/integrated_chat_detail_screen.dart';
-import 'package:job_circle/src/screen/integrated_chat/manage_label_screen.dart';
+import 'package:job_circle/src/screen/integrated_chat/manage_individual_label_screen.dart';
 import 'package:job_circle/src/screen/integrated_chat/new_chat_contacts_screen.dart';
 import 'package:job_circle/src/screen/integrated_chat/starred_messages_screen.dart';
 import 'package:job_circle/src/services/integrated_chat/integrated_chat_api_service.dart';
@@ -28,10 +29,23 @@ enum _InboxTab { all, unread, favorites }
 class _ChatTab {
   final _InboxTab? builtin;
   final ChatLabel? label;
+  final bool isAddButton;
 
-  const _ChatTab.builtin(_InboxTab tab) : builtin = tab, label = null;
+  const _ChatTab.builtin(_InboxTab tab)
+    : builtin = tab,
+      label = null,
+      isAddButton = false;
 
-  _ChatTab.label(ChatLabel value) : builtin = null, label = value;
+  _ChatTab.label(ChatLabel value)
+    : builtin = null,
+      label = value,
+      isAddButton = false;
+
+  /// The "+" entry always pinned last in the tab row — a real tab (so it
+  /// scrolls along with the rest) that never actually becomes the active
+  /// page; tapping it just opens the New Label sheet (see `onTap` on the
+  /// `TabBar` in `build()`).
+  const _ChatTab.addButton() : builtin = null, label = null, isAddButton = true;
 
   bool get isCustomLabel => label != null;
 
@@ -39,6 +53,9 @@ class _ChatTab {
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
     if (other is! _ChatTab) return false;
+    if (isAddButton || other.isAddButton) {
+      return isAddButton == other.isAddButton;
+    }
     if (builtin != null || other.builtin != null) {
       return builtin == other.builtin;
     }
@@ -46,7 +63,10 @@ class _ChatTab {
   }
 
   @override
-  int get hashCode => builtin?.hashCode ?? Object.hash('label', label!.id);
+  int get hashCode {
+    if (isAddButton) return Object.hash('addButton', 0);
+    return builtin?.hashCode ?? Object.hash('label', label!.id);
+  }
 }
 
 class IntegratedChatListScreen extends StatefulWidget {
@@ -115,6 +135,7 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen>
     List<ChatConversation> source,
     IntegratedChatProvider provider,
   ) {
+    if (tab.isAddButton) return const [];
     if (tab.label != null) {
       return provider.conversationsForLabel(tab.label!, source);
     }
@@ -447,13 +468,30 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen>
         Offset.zero & overlay.size,
       ),
       color: colors.bottomsheetbgColor,
+      elevation: 4,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      constraints: const BoxConstraints(minWidth: 0),
       items: [
         PopupMenuItem(
           value: 'delete',
-          child: customText(
-            title: 'Delete',
-            color: Colors.redAccent,
-            fontWeight: FontWeight.w600,
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.delete_outline,
+                size: 16,
+                color: Colors.redAccent,
+              ),
+              const SizedBox(width: 8),
+              customText(
+                title: 'Delete',
+                fontSize: 13,
+                color: Colors.redAccent,
+                fontWeight: FontWeight.w600,
+              ),
+            ],
           ),
         ),
       ],
@@ -601,6 +639,7 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen>
         const _ChatTab.builtin(_InboxTab.unread),
       const _ChatTab.builtin(_InboxTab.favorites),
       ...provider.labels.map((label) => _ChatTab.label(label)),
+      const _ChatTab.addButton(),
     ];
     _syncTabController(tabKeys);
 
@@ -792,53 +831,56 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen>
           return Column(
             children: [
               if (!_isSearching && !_isSelecting)
-                Row(
-                  children: [
-                    Expanded(
-                      child: tabKeys.length > 1
-                          ? TabBar(
-                              controller: _tabController,
-                              isScrollable: true,
-                              tabAlignment: TabAlignment.start,
-                              dividerColor: Colors.transparent,
-                              indicatorSize: TabBarIndicatorSize.label,
-                              indicatorColor: const Color(0xFFE53935),
-                              indicatorWeight: 2,
-                              labelColor: colors.headingColor,
-                              unselectedLabelColor: colors.subTitleColor,
-                              splashFactory: NoSplash.splashFactory,
-                              labelStyle: const TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.bold,
+                TabBar(
+                  controller: _tabController,
+                  isScrollable: true,
+                  tabAlignment: TabAlignment.start,
+                  dividerColor: Colors.transparent,
+                  indicatorSize: TabBarIndicatorSize.label,
+                  indicatorColor: const Color(0xFFE53935),
+                  indicatorWeight: 2,
+                  labelColor: colors.headingColor,
+                  unselectedLabelColor: colors.subTitleColor,
+                  splashFactory: NoSplash.splashFactory,
+                  labelStyle: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                  ),
+                  unselectedLabelStyle: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.normal,
+                  ),
+                  onTap: (index) {
+                    // The "+" tab never actually becomes the active page —
+                    // snap straight back to whatever was active before this
+                    // tap (still `_activeTab`, since the listener that
+                    // updates it hasn't ticked yet at this point) and open
+                    // the New Label sheet instead.
+                    if (!tabKeys[index].isAddButton) return;
+                    final restoreIndex = tabKeys.indexOf(_activeTab);
+                    _tabController!.animateTo(
+                      restoreIndex != -1 ? restoreIndex : 0,
+                    );
+                    _openNewLabelSheet();
+                  },
+                  tabs: tabKeys.map((tab) {
+                    if (tab.isAddButton) {
+                      return const Tab(icon: Icon(Icons.add));
+                    }
+                    if (tab.isCustomLabel) {
+                      return Tab(
+                        child: GestureDetector(
+                          onLongPressStart: (details) =>
+                              _handleLabelTabLongPress(
+                                tab.label!,
+                                details.globalPosition,
                               ),
-                              unselectedLabelStyle: const TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.normal,
-                              ),
-                              tabs: tabKeys.map((tab) {
-                                if (tab.isCustomLabel) {
-                                  return Tab(
-                                    child: GestureDetector(
-                                      onLongPressStart: (details) =>
-                                          _handleLabelTabLongPress(
-                                            tab.label!,
-                                            details.globalPosition,
-                                          ),
-                                      child: Text(_tabLabel(tab)),
-                                    ),
-                                  );
-                                }
-                                return Tab(text: _tabLabel(tab));
-                              }).toList(),
-                            )
-                          : const SizedBox.shrink(),
-                    ),
-                    IconButton(
-                      tooltip: 'New label',
-                      icon: Icon(Icons.add, color: colors.headingColor),
-                      onPressed: _openNewLabelSheet,
-                    ),
-                  ],
+                          child: Text(_tabLabel(tab)),
+                        ),
+                      );
+                    }
+                    return Tab(text: _tabLabel(tab));
+                  }).toList(),
                 ),
               Expanded(
                 child: _isSearching
@@ -877,7 +919,9 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen>
     return InkWell(
       onTap: () => Navigator.push(
         context,
-        MaterialPageRoute(builder: (_) => ManageLabelScreen(labelId: label.id)),
+        MaterialPageRoute(
+          builder: (_) => ManageIndividualLabelScreen(labelId: label.id),
+        ),
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 18),
@@ -934,6 +978,7 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen>
           final conversation = visible[chatIndex];
           final title = conversation.displayTitle(currentUserId);
           final avatar = conversation.displayAvatar(currentUserId);
+          final gender = conversation.displayGender(currentUserId);
           final selected = _selectedIds.contains(conversation.id);
           final chatLabels = provider.labels
               .where((l) => l.conversationIds.contains(conversation.id))
@@ -950,22 +995,11 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen>
                     backgroundColor: colors.selectedNavTabColor,
                     child: const Icon(Icons.check, color: Colors.white),
                   )
-                : CircleAvatar(
-                    backgroundColor: chatAvatarColorFor(
-                      conversation.id,
-                    ).withValues(alpha: 0.18),
-                    backgroundImage: (avatar != null && avatar.isNotEmpty)
-                        ? NetworkImage(avatar)
-                        : null,
-                    child: (avatar == null || avatar.isEmpty)
-                        ? customText(
-                            title: title.isNotEmpty
-                                ? title[0].toUpperCase()
-                                : '?',
-                            color: chatAvatarColorFor(conversation.id),
-                            fontWeight: FontWeight.bold,
-                          )
-                        : null,
+                : ChatAvatar(
+                    avatarUrl: avatar,
+                    gender: gender,
+                    title: title,
+                    colorSeed: conversation.id,
                   ),
             title: Row(
               children: [
@@ -1118,6 +1152,7 @@ class _IntegratedChatListScreenState extends State<IntegratedChatListScreen>
                     conversationId: conversation.id,
                     title: title,
                     avatarUrl: avatar,
+                    gender: gender,
                     receiverId:
                         conversation.otherParticipant(currentUserId)?.userId ??
                         0,

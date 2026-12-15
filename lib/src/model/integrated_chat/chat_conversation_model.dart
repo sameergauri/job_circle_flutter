@@ -40,6 +40,11 @@ class ChatConversation {
   final LastReactionInfo? lastReaction;
   final String? lastReactionPreview;
 
+  /// "MALE" / "FEMALE" / "OTHER" / null — only populated for DIRECT chats;
+  /// used only to pick a fallback avatar icon when there's no profile
+  /// image. Prefer [displayGender] over reading this directly.
+  final String? otherUserGender;
+
   ChatConversation({
     required this.id,
     required this.conversationType,
@@ -59,6 +64,7 @@ class ChatConversation {
     this.lastMessageDeletedForEveryone = false,
     this.lastReaction,
     this.lastReactionPreview,
+    this.otherUserGender,
   });
 
   factory ChatConversation.fromJson(Map<String, dynamic> json) {
@@ -90,6 +96,7 @@ class ChatConversation {
           ? LastReactionInfo.fromJson(json['lastReaction'] as Map<String, dynamic>)
           : null,
       lastReactionPreview: json['lastReactionPreview']?.toString(),
+      otherUserGender: json['otherUserGender']?.toString(),
     );
   }
 
@@ -114,6 +121,15 @@ class ChatConversation {
   String? displayAvatar(int currentUserId) {
     if (conversationType == ConversationType.group) return null;
     return otherParticipant(currentUserId)?.profileImageUrl;
+  }
+
+  /// "MALE" / "FEMALE" / "OTHER" / null for the other side of a DIRECT chat
+  /// — null for GROUP chats (same as [displayAvatar]). Prefers the
+  /// conversation-level [otherUserGender] (always present when the backend
+  /// sends it) and falls back to the matching participant's own gender.
+  String? displayGender(int currentUserId) {
+    if (conversationType == ConversationType.group) return null;
+    return otherUserGender ?? otherParticipant(currentUserId)?.gender;
   }
 
   ChatConversation copyWith({
@@ -173,6 +189,7 @@ class ChatConversation {
       lastReactionPreview: (clearLastMessage || clearLastReaction)
           ? null
           : (lastReactionPreview ?? this.lastReactionPreview),
+      otherUserGender: otherUserGender,
     );
   }
 }

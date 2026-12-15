@@ -19,7 +19,11 @@ import 'package:provider/provider.dart';
 /// "Sent" (requests you sent that are still pending: a trash icon
 /// withdraws one, same as the New Chat screen's per-row "Withdrawn").
 class ChatRequestsScreen extends StatefulWidget {
-  const ChatRequestsScreen({super.key});
+  /// 0 = Received (default), 1 = Sent — lets a caller (e.g. the Job Detail
+  /// page's "View Request" dialog action) land directly on the Sent tab.
+  final int initialTabIndex;
+
+  const ChatRequestsScreen({super.key, this.initialTabIndex = 0});
 
   @override
   State<ChatRequestsScreen> createState() => _ChatRequestsScreenState();
@@ -35,7 +39,11 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(
+      length: 2,
+      vsync: this,
+      initialIndex: widget.initialTabIndex.clamp(0, 1),
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final provider = context.read<IntegratedChatProvider>();
       provider.loadIncomingRequests();

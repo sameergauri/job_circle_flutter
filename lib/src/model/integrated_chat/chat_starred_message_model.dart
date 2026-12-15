@@ -17,6 +17,14 @@ class StarredMessageItem {
   final String? peerPhone;
   final String? peerProfilePic;
 
+  /// "MALE" / "FEMALE" / "OTHER" / null — only used to pick a fallback
+  /// avatar icon when there's no profile image.
+  final String? senderGender;
+
+  /// Same as [senderGender] but for the peer/recipient side of a DIRECT
+  /// chat — always null for GROUP chats.
+  final String? peerGender;
+
   const StarredMessageItem({
     required this.message,
     required this.conversationType,
@@ -28,6 +36,8 @@ class StarredMessageItem {
     this.peerName,
     this.peerPhone,
     this.peerProfilePic,
+    this.senderGender,
+    this.peerGender,
   });
 
   factory StarredMessageItem.fromJson(Map<String, dynamic> json) {
@@ -42,6 +52,8 @@ class StarredMessageItem {
       peerName: json['peerName'],
       peerPhone: json['peerPhone'],
       peerProfilePic: json['peerProfilePic'],
+      senderGender: json['senderGender']?.toString(),
+      peerGender: json['peerGender']?.toString(),
     );
   }
 

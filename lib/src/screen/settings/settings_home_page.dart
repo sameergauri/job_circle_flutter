@@ -6,6 +6,7 @@ import 'package:job_circle/src/screen/business_page/business_home_page.dart';
 import 'package:job_circle/src/screen/digi_locker/digilocker_one.dart';
 import 'package:job_circle/src/screen/digi_locker/digilocker_verified_page.dart';
 import 'package:job_circle/src/screen/faq/faq_home_screen.dart';
+import 'package:job_circle/src/screen/integrated_chat/chat_settings_screen.dart';
 import 'package:job_circle/src/screen/login_and_signup/login/login.dart';
 import 'package:job_circle/src/screen/referal_program/bank_detail_page.dart';
 import 'package:job_circle/src/screen/referal_program/joiners_home_page.dart';
@@ -310,6 +311,11 @@ class SettingHomePage extends StatelessWidget {
               _buildHeader('Syncing & storage', colors),
               _buildSettingsTile('Contact sync', () {
                 // Navigate to Contact Sync Settings
+              }, colors),
+              Divider(thickness: 10, color: colors.bottomsheerCard1Color),
+              _buildHeader('Message', colors),
+              _buildSettingsTile('Message Settings', () {
+                NavigationService.push(ChatSettingsScreen());
               }, colors),
               Divider(thickness: 10, color: colors.bottomsheerCard1Color),
               _buildHeader('Account management', colors),

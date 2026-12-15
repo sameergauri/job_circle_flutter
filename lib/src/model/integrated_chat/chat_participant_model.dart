@@ -8,6 +8,10 @@ class ChatParticipant {
   final int unreadCount;
   final int? lastReadMessageId;
 
+  /// "MALE" / "FEMALE" / "OTHER" / null, as sent by the backend — used only
+  /// to pick a fallback avatar icon when [profileImageUrl] is absent.
+  final String? gender;
+
   /// Presence seed from `ConversationResponseDTO.participants[]` — lets the
   /// chat detail AppBar show a last-known online/last-seen status the
   /// instant a conversation opens, before the dedicated presence endpoint
@@ -26,6 +30,7 @@ class ChatParticipant {
     this.lastReadMessageId,
     this.online,
     this.lastSeenAt,
+    this.gender,
   });
 
   factory ChatParticipant.fromJson(Map<String, dynamic> json) {
@@ -38,6 +43,7 @@ class ChatParticipant {
       lastReadMessageId: json['lastReadMessageId'],
       online: json['online'] is bool ? json['online'] as bool : null,
       lastSeenAt: parseUtcTimestamp(json['lastSeenAt']),
+      gender: json['gender']?.toString(),
     );
   }
 
@@ -50,6 +56,7 @@ class ChatParticipant {
     'lastReadMessageId': lastReadMessageId,
     'online': online,
     'lastSeenAt': lastSeenAt?.toIso8601String(),
+    'gender': gender,
   };
 
   ChatParticipant copyWith({int? unreadCount, int? lastReadMessageId}) {
@@ -62,6 +69,7 @@ class ChatParticipant {
       lastReadMessageId: lastReadMessageId ?? this.lastReadMessageId,
       online: online,
       lastSeenAt: lastSeenAt,
+      gender: gender,
     );
   }
 }

@@ -15,6 +15,7 @@ import 'package:job_circle/src/model/integrated_chat/chat_message_reaction_model
 import 'package:job_circle/src/model/integrated_chat/chat_presence_model.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_request_model.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_starred_message_model.dart';
+import 'package:job_circle/src/model/integrated_chat/connect_by_phone_model.dart';
 import 'package:job_circle/src/model/integrated_chat/quick_reply_model.dart';
 import 'package:job_circle/src/model/integrated_chat/synced_contact_model.dart';
 import 'package:job_circle/src/services/auth/token_refresh_service.dart';
@@ -1795,6 +1796,70 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
     return result;
   }
 
+  /// `POST /api/v1/chat/connect-by-phone` — the Job Detail page's Chat
+  /// button: connects to a recruiter purely by phone number, with no
+  /// existing synced contact or conversation needed first. Keeps
+  /// conversations/contacts state in sync with whichever `action` the
+  /// backend returns; left uncaught so the caller's dialog flow can react
+  /// to [ConnectByPhoneAction] directly (and show [ChatUserNotFoundException]
+  /// or any other error cleanly).
+  Future<ConnectByPhoneResponse> connectByPhone({
+    required String phone,
+    String? message,
+  }) async {
+    final response = await IntegratedChatApiService.connectByPhone(
+      phone: phone,
+      message: message,
+    );
+    if (response.conversation != null) {
+      _upsertConversation(response.conversation!);
+    }
+    if (response.action == ConnectByPhoneAction.requestSent) {
+      _applySentRequestToContact(response);
+    }
+    notifyListeners();
+    return response;
+  }
+
+  /// Reflects a freshly-sent (or already-pending) `connect-by-phone`
+  /// request onto [_contacts] so it shows up on the New Chat screen's
+  /// "Requested" rows and [ChatRequestsScreen]'s Sent tab immediately —
+  /// the target phone may not be in the device's own contacts at all, so
+  /// this upserts a synthetic entry rather than relying on [refreshContacts]
+  /// (which only ever matches the device's own phonebook).
+  void _applySentRequestToContact(ConnectByPhoneResponse response) {
+    final normalizedPhone = response.normalizedPhone;
+    if (normalizedPhone == null || normalizedPhone.isEmpty) return;
+    final index = _contacts.indexWhere(
+      (c) => c.normalizedPhone == normalizedPhone,
+    );
+    if (index != -1) {
+      _contacts[index] = _contacts[index].copyWith(
+        fullName: response.targetName,
+        profileImageUrl: response.targetProfileImageUrl,
+        relationship: ContactRelationship.requestSent,
+        requestId: response.requestId,
+      );
+    } else {
+      _contacts.insert(
+        0,
+        SyncedContact(
+          deviceContactId: normalizedPhone,
+          displayName: response.targetName ?? normalizedPhone,
+          phone: normalizedPhone,
+          normalizedPhone: normalizedPhone,
+          userId: response.targetUserId,
+          fullName: response.targetName,
+          profileImageUrl: response.targetProfileImageUrl,
+          usertype: response.targetUsertype?.toString(),
+          relationship: ContactRelationship.requestSent,
+          requestId: response.requestId,
+        ),
+      );
+    }
+    _persistContactCache();
+  }
+
   /// Withdraws a chat request THIS user sent (REQUEST_SENT → CAN_REQUEST),
   /// from the contact's own 3-dot "Withdrawn" menu. There's no separate
   /// withdraw-specific endpoint — a CANCEL on `/requests/{id}/respond` is
@@ -2158,6 +2223,8 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
         peerName: existing.peerName,
         peerPhone: existing.peerPhone,
         peerProfilePic: existing.peerProfilePic,
+        senderGender: existing.senderGender,
+        peerGender: existing.peerGender,
       );
     }
     // A newly-starred message not yet in the list isn't inserted here —
@@ -2960,6 +3027,32 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
     await IntegratedChatApiService.deleteLabel(labelId);
     _labels.removeWhere((l) => l.id == labelId);
     notifyListeners();
+  }
+
+  /// `PUT /api/v1/chat/labels/reorder` (Manage Labels screen's reorder
+  /// mode) — [labelIds] must contain every one of the current user's
+  /// custom label ids, each once, in the new order. On success, replaces
+  /// the local labels with the backend's fresh copy (already in that
+  /// order). On `CHAT_VALIDATION_FAILED` (stale/incomplete id list vs. the
+  /// server's current labels), re-syncs via [loadLabels] so the caller can
+  /// show the latest list and let the user retry, then rethrows
+  /// [ChatLabelException] either way so the caller can surface the exact
+  /// message.
+  Future<void> reorderLabels(List<int> labelIds) async {
+    _isSavingLabel = true;
+    notifyListeners();
+    try {
+      _labels = await IntegratedChatApiService.reorderLabels(labelIds);
+      _sortLabels();
+    } on ChatLabelException catch (e) {
+      if (e.code == 'CHAT_VALIDATION_FAILED') {
+        await loadLabels();
+      }
+      rethrow;
+    } finally {
+      _isSavingLabel = false;
+      notifyListeners();
+    }
   }
 
   /// "Delete chat" (long-press selection → AppBar Delete). Per-user clear

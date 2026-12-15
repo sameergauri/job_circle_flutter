@@ -9,6 +9,7 @@ import 'package:job_circle/src/constants/enum.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_conversation_model.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_enums.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_label_model.dart';
+import 'package:job_circle/src/model/integrated_chat/connect_by_phone_model.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_media_upload_model.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_message_model.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_message_reaction_model.dart';
@@ -93,6 +94,13 @@ class ChatLabelException implements Exception {
 class ChatRequestAlreadyAnsweredException implements Exception {
   @override
   String toString() => 'This request has already been responded to';
+}
+
+/// Thrown by [IntegratedChatApiService.connectByPhone] on a 404
+/// (`CHAT_USER_NOT_FOUND`) — no active JobCircle user has this phone.
+class ChatUserNotFoundException implements Exception {
+  @override
+  String toString() => 'Ye recruiter abhi JobCircle pe nahi hai';
 }
 
 /// Thrown by [IntegratedChatApiService.pinMessage] when the backend rejects
@@ -1356,5 +1364,80 @@ class IntegratedChatApiService {
       return ChatLabelDeleteResponse.fromJson(data as Map<String, dynamic>);
     }
     throw ChatLabelException.fromResponseBody(response.body);
+  }
+
+  /// `PUT /api/v1/chat/labels/reorder` — body `{"labelIds": [...]}`, every
+  /// one of the current user's custom label ids, each once, in the new
+  /// order (index 0 = sortOrder 0). Returns the full custom-label list in
+  /// that new order. Throws [ChatLabelException] on `CHAT_VALIDATION_FAILED`
+  /// (400), `CHAT_FORBIDDEN` (403), or `CHAT_LABEL_NOT_FOUND` (404).
+  static Future<List<ChatLabel>> reorderLabels(List<int> labelIds) async {
+    final response = await _sendWithRefresh(
+      () => http
+          .put(
+            Uri.parse(GlobalConstants.integratedChatLabelsReorderUrl),
+            headers: _authHeaders(
+              extra: {'Content-Type': 'application/json', 'Accept': '*/*'},
+            ),
+            body: jsonEncode({'labelIds': labelIds}),
+          )
+          .timeout(_kRestTimeout),
+    );
+    if (response.statusCode == 200) {
+      final decoded = _unwrap(response);
+      final list = _extractList(decoded['resultData'] ?? decoded['data']);
+      return list
+          .map((e) => ChatLabel.fromJson(e as Map<String, dynamic>))
+          .toList();
+    }
+    throw ChatLabelException.fromResponseBody(response.body);
+  }
+
+  /// `POST /api/v1/chat/connect-by-phone` — the Job Detail page's Chat
+  /// button: connects to any user purely by phone number (any Indian
+  /// format), without needing an existing synced contact or conversation
+  /// first. [message] (optional, trimmed, max 500 chars) is only ever
+  /// attached when this call actually creates a brand-new request.
+  /// Throws [ChatUserNotFoundException] on a 404
+  /// (`CHAT_USER_NOT_FOUND`) — every other non-200 status throws a plain
+  /// [Exception] carrying the backend's own `message` field so the caller
+  /// can show it as-is.
+  static Future<ConnectByPhoneResponse> connectByPhone({
+    required String phone,
+    String? message,
+  }) async {
+    final trimmedMessage = message?.trim();
+    final response = await _sendWithRefresh(
+      () => http
+          .post(
+            Uri.parse(GlobalConstants.integratedChatConnectByPhoneUrl),
+            headers: _authHeaders(
+              extra: {'Content-Type': 'application/json', 'Accept': '*/*'},
+            ),
+            body: jsonEncode({
+              'phone': phone,
+              if (trimmedMessage != null && trimmedMessage.isNotEmpty)
+                'message': trimmedMessage,
+            }),
+          )
+          .timeout(_kRestTimeout),
+    );
+    if (response.statusCode == 200) {
+      final decoded = _unwrap(response);
+      final data = decoded['resultData'] ?? decoded['data'] ?? decoded;
+      return ConnectByPhoneResponse.fromJson(data as Map<String, dynamic>);
+    }
+    if (response.statusCode == 404) {
+      throw ChatUserNotFoundException();
+    }
+    String errorMessage;
+    try {
+      errorMessage =
+          _unwrap(response)['message']?.toString() ??
+          'Something went wrong, please try again.';
+    } catch (_) {
+      errorMessage = 'Something went wrong, please try again.';
+    }
+    throw Exception(errorMessage);
   }
 }

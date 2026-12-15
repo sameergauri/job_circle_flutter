@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:job_circle/custom_icon_url.dart';
 import 'package:job_circle/src/constants/colors.dart';
+import 'package:job_circle/src/screen/integrated_chat/manage_labels_screen.dart';
 import 'package:job_circle/src/screen/integrated_chat/quick_replies_screen.dart';
 import 'package:job_circle/src/widgets/custom_network_image.dart';
 import 'package:job_circle/src/widgets/text/custom_text.dart';
@@ -51,6 +52,30 @@ class ChatSettingsScreen extends StatelessWidget {
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(builder: (_) => const QuickRepliesScreen()),
+            ),
+          ),
+          ListTile(
+            leading: CustomNetworkImage(
+              imageUrl: CustomIconUrl.labelicon,
+              color: colors.darkBlue,
+              defaultIcon: Icons.bolt_outlined,
+              height: 35,
+              width: 35,
+            ),
+            title: customText(
+              title: 'Manage Labels',
+              fontWeight: FontWeight.w600,
+              color: colors.headingColor,
+            ),
+            subtitle: customText(
+              title: 'Manage your labels',
+              fontSize: 12,
+              color: colors.subTitleColor,
+            ),
+            // trailing: Icon(Icons.chevron_right, color: colors.subTitleColor),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const ManageLabelsScreen()),
             ),
           ),
         ],

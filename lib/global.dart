@@ -310,4 +310,13 @@ class GlobalConstants {
       '$_integratedChatBaseUrl/labels/assignments';
   // Append "<conversationId>/labels" to integratedChatConversationUrl —
   // PUT body: { "labelIds": [...] } (exact set for that one conversation).
+  // PUT body: { "labelIds": [...] } — all of the user's custom label ids,
+  // each once, in the new order (index 0 = sortOrder 0).
+  static const integratedChatLabelsReorderUrl =
+      '$_integratedChatBaseUrl/labels/reorder';
+
+  // ---- Connect by phone (Job Detail page's Chat button) ----
+  // POST body: { "phone": "...", "message": "..." (optional, max 500 chars) }.
+  static const integratedChatConnectByPhoneUrl =
+      '$_integratedChatBaseUrl/connect-by-phone';
 }

@@ -14,16 +14,18 @@ import 'package:provider/provider.dart';
 /// [IntegratedChatListScreen]. AppBar title/Edit/Delete; body is add-only
 /// (removing a chat from the label is only ever done from
 /// [EditLabelSheet]).
-class ManageLabelScreen extends StatefulWidget {
+class ManageIndividualLabelScreen extends StatefulWidget {
   final int labelId;
 
-  const ManageLabelScreen({super.key, required this.labelId});
+  const ManageIndividualLabelScreen({super.key, required this.labelId});
 
   @override
-  State<ManageLabelScreen> createState() => _ManageLabelScreenState();
+  State<ManageIndividualLabelScreen> createState() => _ManageIndividualLabelScreenState();
 }
 
-class _ManageLabelScreenState extends State<ManageLabelScreen> {
+class _ManageIndividualLabelScreenState extends State<ManageIndividualLabelScreen> {
+  bool _deleting = false;
+
   Future<void> _openEditSheet(ChatLabel label) async {
     await showEditLabelSheet(context, label: label);
   }
@@ -85,11 +87,16 @@ class _ManageLabelScreenState extends State<ManageLabelScreen> {
       ),
     );
     if (confirmed != true || !mounted) return;
+    setState(() => _deleting = true);
     try {
+      // No explicit pop here — deleting makes provider.labelById(widget.labelId)
+      // return null on the very next rebuild, and the build() branch below
+      // already pops this screen reactively. Popping both here AND there
+      // double-pops (lands on Home instead of the chat list).
       await context.read<IntegratedChatProvider>().deleteLabel(label.id);
-      if (mounted) Navigator.of(context).pop();
     } catch (e) {
       if (mounted) {
+        setState(() => _deleting = false);
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text('Could not delete label: $e')));
@@ -154,14 +161,23 @@ class _ManageLabelScreenState extends State<ManageLabelScreen> {
           ),
           IconButton(
             tooltip: 'Delete',
-            icon: CustomNetworkImage(
-              imageUrl: CustomIconUrl.chatDeleteIcon,
-              defaultIcon: Icons.delete_outline,
-              height: 22,
-              width: 22,
-              color: colors.headingColor,
-            ),
-            onPressed: () => _confirmDelete(label),
+            icon: _deleting
+                ? SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: colors.headingColor,
+                    ),
+                  )
+                : CustomNetworkImage(
+                    imageUrl: CustomIconUrl.chatDeleteIcon,
+                    defaultIcon: Icons.delete_outline,
+                    height: 22,
+                    width: 22,
+                    color: colors.headingColor,
+                  ),
+            onPressed: _deleting ? null : () => _confirmDelete(label),
           ),
         ],
       ),
