@@ -125,8 +125,7 @@ class ProfileAwardEdit extends StatelessWidget {
             ),
 
             const SizedBox(height: 15),
-            if (provider.isEditingAward &&
-                provider.profile!.awardsAndAchievements!.length > 1)
+            if (provider.isEditingAward)
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [

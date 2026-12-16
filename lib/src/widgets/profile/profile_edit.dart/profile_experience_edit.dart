@@ -1015,8 +1015,7 @@ class ProfileExperienceEdit extends StatelessWidget {
               ),
 
             const SizedBox(height: 15),
-            if (provider.isEditingExperience &&
-                provider.profile!.experiences!.length > 1)
+            if (provider.isEditingExperience)
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [

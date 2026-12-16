@@ -268,8 +268,7 @@ class ProfileCertificateEdit extends StatelessWidget {
               ),
 
             const SizedBox(height: 15),
-            if (provider.isEditingCertificate &&
-                provider.profile!.certifications!.length > 1)
+            if (provider.isEditingCertificate)
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [

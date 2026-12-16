@@ -13,6 +13,7 @@ class CareerPreferenceModel {
   List<String>? workMode;
   String? shiftTime;
   bool? enable;
+  List<String>? skills;
 
   CareerPreferenceModel({
     this.id,
@@ -29,6 +30,7 @@ class CareerPreferenceModel {
     this.workMode,
     this.shiftTime,
     this.enable,
+    this.skills,
   });
 
   // -------------------------
@@ -56,6 +58,7 @@ class CareerPreferenceModel {
           : null,
       shiftTime: json["shiftTime"],
       enable: json["enable"],
+      skills: json["skills"] != null ? List<String>.from(json["skills"]) : null,
     );
   }
 
@@ -78,6 +81,7 @@ class CareerPreferenceModel {
       "workMode": workMode,
       "shiftTime": shiftTime,
       "enable": enable,
+      "skills": skills,
     };
   }
 
@@ -100,6 +104,7 @@ class CareerPreferenceModel {
       "workMode": workMode,
       "shiftTime": shiftTime,
       "enable": enable,
+      "skills": skills,
     };
   }
 }

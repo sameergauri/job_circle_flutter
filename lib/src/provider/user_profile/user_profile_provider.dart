@@ -180,13 +180,16 @@ class ProfileProvider with ChangeNotifier {
     int awardId = _awardsAchievementsModel[index].id!;
     bool done = await UserServices.DeleteExpEduCertProj(awardId, 'award');
     if (done) {
-      fetchProfile();
+      await fetchProfile();
       CustomSnackbar.show("Data Updated Successfully", false);
+      // No awards left after this delete — leave the screen instead of
+      // landing on its now-empty "Add Award" form.
+      if (_profile?.awardsAndAchievements == null ||
+          _profile!.awardsAndAchievements!.isEmpty) {
+        NavigationService.pop();
+      }
     } else {
       CustomSnackbar.show("Getting error while saving data", true);
-    }
-    if (_awardsAchievementsModel.isEmpty) {
-      setShowAwardForm(true);
     }
     notifyListeners();
   }
@@ -568,6 +571,69 @@ class ProfileProvider with ChangeNotifier {
         true,
       );
     }
+    notifyListeners();
+  }
+
+  Future<void> deleteAllSkills() async {
+    if (_profile == null) return;
+    _isUpdating = true;
+    notifyListeners();
+
+    _tempSelectedSkill.clear();
+    final updatedUserRequest = UserRequest(
+      userId: _userid,
+      skills: _tempSelectedSkill,
+      alternateNo: _profile!.alternateNo,
+    );
+    _createNewUserModel = CreateNewUserModel(
+      userRequest: updatedUserRequest,
+      experienceRequest: [],
+      educationRequest: [],
+      certificationsRequest: [],
+      userProjectRequest: [],
+    );
+    bool done = await UserServices.postUserInfo(_createNewUserModel!);
+    if (done) {
+      await fetchProfile();
+      clearBasicProfile();
+      CustomSnackbar.show("All skills deleted", false);
+    } else {
+      CustomSnackbar.show("Getting error while deleting skills", true);
+    }
+    _isUpdating = false;
+    notifyListeners();
+  }
+
+  Future<void> deleteAllTechnicalSkills() async {
+    if (_profile == null) return;
+    _isUpdating = true;
+    notifyListeners();
+
+    _tempTechSkill.clear();
+    final updatedUserRequest = UserRequest(
+      userId: _userid,
+      technicalSkills: _tempTechSkill,
+      alternateNo: _profile!.alternateNo,
+    );
+    _createNewUserModel = CreateNewUserModel(
+      userRequest: updatedUserRequest,
+      experienceRequest: [],
+      educationRequest: [],
+      certificationsRequest: [],
+      userProjectRequest: [],
+    );
+    bool done = await UserServices.postUserInfo(_createNewUserModel!);
+    if (done) {
+      await fetchProfile();
+      clearBasicProfile();
+      CustomSnackbar.show("All technical skills deleted", false);
+    } else {
+      CustomSnackbar.show(
+        "Getting error while deleting technical skills",
+        true,
+      );
+    }
+    _isUpdating = false;
     notifyListeners();
   }
 
@@ -1197,13 +1263,15 @@ class ProfileProvider with ChangeNotifier {
     int expId = _experiencesModel[index].id!;
     bool done = await UserServices.DeleteExpEduCertProj(expId, 'experience');
     if (done) {
-      fetchProfile();
+      await fetchProfile();
       CustomSnackbar.show("Data Updated Successfully", false);
+      // No experiences left after this delete — leave the screen instead
+      // of landing on its now-empty "Add Experience" form.
+      if (_profile?.experiences == null || _profile!.experiences!.isEmpty) {
+        NavigationService.pop();
+      }
     } else {
       CustomSnackbar.show("Getting error while saving data", true);
-    }
-    if (_experiencesModel.isEmpty) {
-      setShowExperienceForm(true);
     }
     notifyListeners();
   }
@@ -1789,13 +1857,16 @@ class ProfileProvider with ChangeNotifier {
     int certId = _certificateModel[index].id!;
     bool done = await UserServices.DeleteExpEduCertProj(certId, 'certificate');
     if (done) {
-      fetchProfile();
+      await fetchProfile();
       CustomSnackbar.show("Data Updated Successfully", false);
+      // No certificates left after this delete — leave the screen instead
+      // of landing on its now-empty "Add Certificate" form.
+      if (_profile?.certifications == null ||
+          _profile!.certifications!.isEmpty) {
+        NavigationService.pop();
+      }
     } else {
       CustomSnackbar.show("Getting error while saving data", true);
-    }
-    if (_certificateModel.isEmpty) {
-      setShowCertificateForm(true);
     }
     notifyListeners();
   }
@@ -2083,11 +2154,13 @@ class ProfileProvider with ChangeNotifier {
     }
   }
 
-  void removeProjects(int index) async {
+  Future<void> removeProjects(int index) async {
+    _isUpdating = true;
+    notifyListeners();
     int projId = _projectModel[index].id!;
     bool done = await UserServices.DeleteExpEduCertProj(projId, 'project');
     if (done) {
-      fetchProfile();
+      await fetchProfile();
       CustomSnackbar.show("Data Updated Successfully", false);
     } else {
       CustomSnackbar.show("Getting error while saving data", true);
@@ -2095,6 +2168,7 @@ class ProfileProvider with ChangeNotifier {
     if (_projectModel.isEmpty) {
       setShowProjectForm(true);
     }
+    _isUpdating = false;
     notifyListeners();
   }
 

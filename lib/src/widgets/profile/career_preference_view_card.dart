@@ -187,6 +187,16 @@ class CareerProfileCard extends StatelessWidget {
                       .toString()
                       .toTitleCase(),
           ),
+          _buildDivider(),
+          _buildRowSingle(
+            colors: colors,
+            label: "Skill",
+            value:
+                careerPreferenceProvider.model.skills == null ||
+                    careerPreferenceProvider.model.skills!.isEmpty
+                ? "Add preferred Skills"
+                : careerPreferenceProvider.model.skills!.join(", "),
+          ),
         ],
       ),
     );

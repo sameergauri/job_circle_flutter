@@ -11,6 +11,7 @@ import 'package:job_circle/src/widgets/button/custom_button_for_save.dart';
 import 'package:job_circle/src/widgets/button/custom_full_size_button.dart';
 import 'package:job_circle/src/widgets/text/custom_text.dart';
 import 'package:job_circle/src/widgets/text_field/custom_text_field_for_career_pref.dart';
+import 'package:job_circle/src/widgets/text_field/custom_textfield_for_skills.dart';
 import 'package:provider/provider.dart';
 
 class CareerPreference extends StatefulWidget {
@@ -213,10 +214,23 @@ class _CareerPreferenceState extends State<CareerPreference> {
                         ),
 
                         const SizedBox(height: 10),
-
+                        customText(
+                          title: 'Preferred Skills',
+                          fontSize: 12,
+                          color: colors.headingColor,
+                        ),
+                        CustomTextFieldForSkills(
+                          controller: provider.skillsController,
+                          title: "Add Skills",
+                          hintText: "Enter your skills",
+                          name: "skills",
+                          initialSkills: provider.initialSkills,
+                          onSkillsChanged: provider.onSkillsChanged,
+                        ),
+                        const SizedBox(height: 10),
                         // Preferred Location
                         customText(
-                          title: 'Preferred Location',
+                          title: 'Preferred City',
                           fontSize: 12,
                           color: colors.headingColor,
                         ),
@@ -342,9 +356,7 @@ class _CareerPreferenceState extends State<CareerPreference> {
                             ),
                           ],
                         ),
-
-                        const SizedBox(height: 40),
-
+                        SizedBox(height: 40),
                         // Save Button
                         CustomButtonForSave(
                           isPading: false,

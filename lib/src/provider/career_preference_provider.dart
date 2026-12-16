@@ -18,6 +18,7 @@ class CareerPreferenceProvider extends ChangeNotifier {
       TextEditingController();
   final TextEditingController noticePeriodController = TextEditingController();
   final TextEditingController industriesController = TextEditingController();
+  final TextEditingController skillsController = TextEditingController();
 
   FocusNode jobRoleFocusNode = FocusNode();
   FocusNode preferredLocationFocusNode = FocusNode();
@@ -27,6 +28,7 @@ class CareerPreferenceProvider extends ChangeNotifier {
   List<String> selectedIndustries = [];
   List<String> selectedJobRole = [];
   List<String> preferredLocations = [];
+  List<String> selectedSkills = [];
 
   bool _day = false, _night = false, _rotational = false, _flexible = false;
 
@@ -73,6 +75,8 @@ class CareerPreferenceProvider extends ChangeNotifier {
   FocusNode get getNoticePeriodFocusNode => noticePeriodFocusNode;
   FocusNode get getIndustriesFocusNode => industriesFocusNode;
 
+  List<String> get initialSkills => selectedSkills;
+
   //----------------------------
   // UPDATE FUNCTIONS
   //----------------------------
@@ -114,6 +118,11 @@ class CareerPreferenceProvider extends ChangeNotifier {
 
   void updatePreferredLocation(List<String> skills) {
     preferredLocations = skills;
+    notifyListeners();
+  }
+
+  void onSkillsChanged(List<String> skills) {
+    selectedSkills = skills;
     notifyListeners();
   }
 
@@ -190,6 +199,7 @@ class CareerPreferenceProvider extends ChangeNotifier {
       selectedIndustries = _model.industry ?? [];
       selectedJobRole = _model.role ?? [];
       preferredLocations = _model.location ?? [];
+      selectedSkills = _model.skills ?? [];
       if (isFromDrawer) {
         _jobPrefEnable = _model.enable ?? false;
       }
@@ -232,6 +242,7 @@ class CareerPreferenceProvider extends ChangeNotifier {
       industry: selectedIndustries,
       role: selectedJobRole,
       location: preferredLocations,
+      skills: selectedSkills,
       startSalary: salaryRange.start.toString(),
       endSalary: salaryRange.end.toString(),
       // noticePeriod: noticePeriodController.text,
@@ -354,9 +365,11 @@ class CareerPreferenceProvider extends ChangeNotifier {
     preferredLocationController.clear();
     noticePeriodController.clear();
     industriesController.clear();
+    skillsController.clear();
     selectedIndustries.clear();
     selectedJobRole.clear();
     preferredLocations.clear();
+    selectedSkills.clear();
     salaryRange = const RangeValues(0, 0);
     openToRelocation = false;
     immediateJoiner = false;
@@ -384,6 +397,7 @@ class CareerPreferenceProvider extends ChangeNotifier {
     preferredLocationController.dispose();
     noticePeriodController.dispose();
     industriesController.dispose();
+    skillsController.dispose();
     jobRoleFocusNode.dispose();
     preferredLocationFocusNode.dispose();
     noticePeriodFocusNode.dispose();

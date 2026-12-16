@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import 'package:job_circle/custom_icon_url.dart';
 import 'package:job_circle/src/constants/colors.dart';
+import 'package:job_circle/src/constants/custom_loading.dart';
 import 'package:job_circle/src/constants/custom_snackbar.dart';
 import 'package:job_circle/src/provider/user_profile/user_profile_provider.dart';
 import 'package:job_circle/src/services/navigation/navigation_services.dart';
@@ -33,51 +34,101 @@ class ProfileAddSkill extends StatelessWidget {
       );
     });
 
-    return Scaffold(
-      bottomNavigationBar: Padding(
-        padding: const EdgeInsets.only(left: 10, right: 10, bottom: 5),
-        child: CustomButtonForSave(
-          isPading: false,
-          title: "Save",
-          onTap: () {
-            final provider = Provider.of<ProfileProvider>(
-              context,
-              listen: false,
-            );
-            /*  if (provider.tempSelectedSkills.isEmpty) {
-              CustomSnackbar.show("Please select at least one skill.", true);
-              return;
-            } */
-            provider.updateAndSaveSkills();
-            NavigationService.pop();
-          },
-        ),
-      ),
-      appBar: AppBar(
-        titleSpacing: 0.0,
-        title: OnboardingTitle(title: "Skills", fontSize: 16),
-        backgroundColor: colors.appbarColor,
-        elevation: 0,
-        actions: [
-          CustomIconButton(
-            imageUrl: CustomIconUrl.staricon,
-            onTap: () {
-              final provider = Provider.of<ProfileProvider>(
-                context,
-                listen: false,
-              );
-              provider.rankSkills(
-                skills: skills,
-                seniorityLevel:
-                    provider.responsibilityAiModel?.seniorityLevel ?? "",
-              );
-            },
-          ),
-        ],
-      ),
-      backgroundColor: colors.bgColor,
+    return Consumer<ProfileProvider>(
+      builder: (context, provider, child) {
+        return Stack(
+          children: [
+            Scaffold(
+              bottomNavigationBar: Padding(
+                padding: const EdgeInsets.only(
+                  left: 10,
+                  right: 10,
+                  bottom: 5,
+                ),
+                child: CustomButtonForSave(
+                  isPading: false,
+                  title: "Save",
+                  onTap: () {
+                    /*  if (provider.tempSelectedSkills.isEmpty) {
+                      CustomSnackbar.show("Please select at least one skill.", true);
+                      return;
+                    } */
+                    provider.updateAndSaveSkills();
+                    NavigationService.pop();
+                  },
+                ),
+              ),
+              appBar: AppBar(
+                titleSpacing: 0.0,
+                title: OnboardingTitle(title: "Skills", fontSize: 16),
+                backgroundColor: colors.appbarColor,
+                elevation: 0,
+                actions: [
+                  CustomIconButton(
+                    imageUrl: CustomIconUrl.staricon,
+                    onTap: () {
+                      provider.rankSkills(
+                        skills: skills,
+                        seniorityLevel:
+                            provider.responsibilityAiModel?.seniorityLevel ??
+                            "",
+                      );
+                    },
+                  ),
+                  if (provider.tempSelectedSkills.isNotEmpty)
+                    IconButton(
+                      tooltip: "Delete all skills",
+                      icon: const Icon(Icons.delete_sweep_outlined),
+                      onPressed: () async {
+                        final confirmed = await showDialog<bool>(
+                          context: context,
+                          builder: (dialogContext) => AlertDialog(
+                            backgroundColor: colors.bottomsheetbgColor,
+                            title: customText(
+                              title: "Delete all skills?",
+                              color: colors.headingColor,
+                            ),
+                            content: customText(
+                              title:
+                                  "This will remove every skill from your profile.",
+                              color: colors.subTitleColor,
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () =>
+                                    Navigator.pop(dialogContext, false),
+                                child: customText(
+                                  title: "Cancel",
+                                  color: colors.subTitleColor,
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: () =>
+                                    Navigator.pop(dialogContext, true),
+                                child: customText(
+                                  title: "Delete all",
+                                  color: Colors.redAccent,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (confirmed != true) return;
+                        await provider.deleteAllSkills();
+                        NavigationService.pop();
+                      },
+                    ),
+                ],
+              ),
+              backgroundColor: colors.bgColor,
 
-      body: _customBody(colors),
+              body: _customBody(colors),
+            ),
+            if (provider.isUpdating) CustomLoadingIndicator(),
+          ],
+        );
+      },
     );
   }
 

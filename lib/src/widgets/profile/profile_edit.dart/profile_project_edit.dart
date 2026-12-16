@@ -195,16 +195,18 @@ class ProfileProjectEdit extends StatelessWidget {
             ),
 
             SizedBox(height: 15),
-            if (provider.isEditProject &&
-                provider.profile!.projects!.length > 1)
+            if (provider.isEditProject)
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   TextButton(
-                    onPressed: () {
-                      provider.removeProjects(provider.isEditProjectIndex!);
+                    onPressed: () async {
+                      await provider.removeProjects(
+                        provider.isEditProjectIndex!,
+                      );
                       provider.clearProjectForm();
                       provider.setShowProjectForm(false);
+                      NavigationService.pop();
                     },
                     child: customText(
                       title: "Delete Project",
@@ -213,22 +215,6 @@ class ProfileProjectEdit extends StatelessWidget {
                   ),
                 ],
               ),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                TextButton(
-                  onPressed: () {
-                    provider.removeProjects(provider.isEditProjectIndex!);
-                    provider.clearProjectForm();
-                    provider.setShowProjectForm(false);
-                  },
-                  child: customText(
-                    title: "Delete Project",
-                    color: colors.headingColor,
-                  ),
-                ),
-              ],
-            ),
             Padding(
               padding: const EdgeInsets.only(bottom: 5, top: 10),
               child: CustomButtonForSave(

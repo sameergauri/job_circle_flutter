@@ -68,7 +68,7 @@ class CvScreeningService {
     bool debug = false,
   }) async {
     final uri = Uri.parse(
-      '${GlobalConstants.recompute_user_jobs}2069/jobs',
+      '${GlobalConstants.recompute_user_jobs}$userId/jobs',
     ).replace(queryParameters: {'debug': debug.toString()});
 
     final response = await http.post(

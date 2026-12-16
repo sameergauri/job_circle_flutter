@@ -135,20 +135,78 @@ class CustomExperienceContainer extends StatelessWidget {
 
           /// Body
           (profileData.experiences == null || profileData.experiences!.isEmpty)
-              ? Container(
-                  color: colors.bgColor,
-                  padding: const EdgeInsets.only(left: 6, bottom: 10),
-                  child: const Column(
-                    children: [
-                      customText(
-                        title: "Add experience",
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        fontStyle: FontStyle.italic,
-                        color: Colors.blue,
+              ? InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () {
+                    profileProvider.clearExperienceForm();
+                    profileProvider.setShowExperienceForm(true);
+                    NavigationService.push(
+                      ProfileExperienceEdit(fromEditOrAdd: FromEditOrAdd.add),
+                    );
+                  },
+                  child: Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 18,
+                      horizontal: 12,
+                    ),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(12),
+                      color: Constants.lightdull,
+                      border: Border.all(
+                        color: Constants.darkBlue.withValues(alpha: 0.3),
+                        width: 1.2,
+                        style: BorderStyle.solid,
                       ),
-                      SizedBox(height: 10),
-                    ],
+                    ),
+                    child: Column(
+                      children: [
+                        Image.asset(
+                          CustomAssetUrl.jobicon,
+                          height: 32,
+                          width: 32,
+                          color: Constants.darkBlue,
+                        ),
+                        /*  Icon(
+                          Icons.work_outline_rounded,
+                          size: 32,
+                          color: Constants.darkBlue,
+                        ), */
+                        const SizedBox(height: 8),
+                        customText(
+                          title: "No experience added yet",
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: colors.headingColor,
+                        ),
+                        const SizedBox(height: 4),
+                        customText(
+                          title:
+                              "Add your work experience so recruiters know your background",
+                          fontSize: 12,
+                          textAlign: TextAlign.center,
+                          color: colors.subTitleColor,
+                        ),
+                        const SizedBox(height: 10),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Constants.darkBlue,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: customText(
+                            title: "+ Add Experience",
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 )
               : ListView.separated(
