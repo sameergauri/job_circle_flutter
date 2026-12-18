@@ -2233,7 +2233,7 @@ class ProfileProvider with ChangeNotifier {
     }
   }
 
-  Future<void> fetchProfile({int? userid}) async {
+  Future<void> fetchProfile({int? userid,int? anotherUserId}) async {
     int selfId = SharedPrefsHelper.getInt(ESharedPreferences.user_id);
     if (_isFetching) return;
     _isFetching = true;
@@ -2241,8 +2241,8 @@ class ProfileProvider with ChangeNotifier {
     notifyListeners();
     try {
       _profile = userid != null
-          ? await UserServices.getUserDetailById(userid)
-          : await UserServices.getUserDetailById(selfId);
+          ? await UserServices.getUserDetailById(userid, anotherUserId: anotherUserId)
+          : await UserServices.getUserDetailById(selfId, anotherUserId: anotherUserId);
       if (_profile != null) {
         assignDataFromModelToController();
         assignSummaryToController();
@@ -2468,6 +2468,79 @@ class ProfileProvider with ChangeNotifier {
       await fetchProfile();
     } catch (e) {
       debugPrint('Error deleting profile pic: $e');
+    } finally {
+      _isUpdating = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> updateCoverPhoto(
+    ProfileModel currentProfile,
+    String? newCoverPhoto,
+  ) async {
+    if (_isUpdating) return;
+    _isUpdating = true;
+    notifyListeners();
+    try {
+      if (currentProfile.coverPhotoUrl != null &&
+          currentProfile.coverPhotoUrl != " " &&
+          newCoverPhoto != null) {
+        await FileUploadService().deleteSingleFile(
+          currentProfile.coverPhotoUrl!,
+        );
+      }
+      _createNewUserModel = CreateNewUserModel(
+        userRequest: UserRequest(
+          alternateNo: currentProfile.alternateNo,
+          userId: currentProfile.id,
+          coverPhotoUrl: newCoverPhoto ?? " ",
+          skills: currentProfile.allSkills,
+        ),
+        experienceRequest: [],
+        educationRequest: [],
+        certificationsRequest: [],
+        userProjectRequest: [],
+      );
+      await UserServices.postUserInfo(_createNewUserModel!);
+      await fetchProfile();
+    } catch (e) {
+      debugPrint('Error updating cover photo: $e');
+    } finally {
+      _isUpdating = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> deleteCoverPhoto(ProfileModel currentProfile) async {
+    if (_isUpdating) return;
+    _isUpdating = true;
+    notifyListeners();
+
+    try {
+      if (currentProfile.coverPhotoUrl != null &&
+          currentProfile.coverPhotoUrl != " ") {
+        await FileUploadService().deleteSingleFile(
+          currentProfile.coverPhotoUrl!,
+        );
+      }
+
+      _createNewUserModel = CreateNewUserModel(
+        userRequest: UserRequest(
+          alternateNo: currentProfile.alternateNo,
+          userId: currentProfile.id,
+          skills: currentProfile.allSkills,
+          coverPhotoUrl: "null",
+        ),
+        experienceRequest: [],
+        educationRequest: [],
+        certificationsRequest: [],
+        userProjectRequest: [],
+      );
+
+      await UserServices.postUserInfo(_createNewUserModel!);
+      await fetchProfile();
+    } catch (e) {
+      debugPrint('Error deleting cover photo: $e');
     } finally {
       _isUpdating = false;
       notifyListeners();

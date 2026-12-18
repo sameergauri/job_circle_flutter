@@ -130,20 +130,72 @@ class CustomEducationContainer extends StatelessWidget {
           /// Body
           (profileData.educationDetails == null ||
                   profileData.educationDetails!.isEmpty)
-              ? Container(
-                  color: colors.bgColor,
-                  padding: const EdgeInsets.only(left: 6, bottom: 10),
-                  child: const Column(
-                    children: [
-                      customText(
-                        title: "Add your education detail.",
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        fontStyle: FontStyle.italic,
-                        color: Colors.blue,
+              ? InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () {
+                    provider.clearEducationForm();
+                    provider.setShowEducationForm(true);
+                    NavigationService.push(
+                      ProfileEducationEdit(fromEditOrAdd: FromEditOrAdd.add),
+                    );
+                  },
+                  child: Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 14,
+                      horizontal: 12,
+                    ),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(12),
+                      color: Constants.lightdull,
+                      border: Border.all(
+                        color: Constants.darkBlue.withValues(alpha: 0.3),
+                        width: 1.2,
+                        style: BorderStyle.solid,
                       ),
-                      SizedBox(height: 10),
-                    ],
+                    ),
+                    child: Column(
+                      children: [
+                        Icon(
+                          Icons.school_outlined,
+                          size: 26,
+                          color: Constants.darkBlue,
+                        ),
+                        const SizedBox(height: 6),
+                        customText(
+                          title: "No education added yet",
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: colors.headingColor,
+                        ),
+                        const SizedBox(height: 3),
+                        customText(
+                          title:
+                              "Add your education so recruiters know your background",
+                          fontSize: 11,
+                          textAlign: TextAlign.center,
+                          color: colors.subTitleColor,
+                        ),
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Constants.darkBlue,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: customText(
+                            title: "+ Add Education",
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 )
               : ListView.separated(

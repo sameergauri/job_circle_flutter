@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:job_circle/global.dart';
 import 'package:job_circle/src/constants/enum.dart';
+import 'package:job_circle/src/model/integrated_chat/chat_connection_models.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_conversation_model.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_enums.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_label_model.dart';
@@ -1437,6 +1438,36 @@ class IntegratedChatApiService {
           'Something went wrong, please try again.';
     } catch (_) {
       errorMessage = 'Something went wrong, please try again.';
+    }
+    throw Exception(errorMessage);
+  }
+
+  /// `POST /api/v1/chat/connections/{targetUserId}/disconnect` — no body.
+  static Future<ChatDisconnectResult> disconnectConnection(
+    int targetUserId,
+  ) async {
+    final response = await _sendWithRefresh(
+      () => http
+          .post(
+            Uri.parse(
+              '${GlobalConstants.integratedChatConnectionsUrl}/$targetUserId/disconnect',
+            ),
+            headers: _authHeaders(),
+          )
+          .timeout(_kRestTimeout),
+    );
+    if (response.statusCode == 200) {
+      final decoded = _unwrap(response);
+      final data = decoded['data'] ?? decoded['resultData'] ?? decoded;
+      return ChatDisconnectResult.fromJson(data as Map<String, dynamic>);
+    }
+    String errorMessage;
+    try {
+      errorMessage =
+          _unwrap(response)['message']?.toString() ??
+          'Could not disconnect. Please try again.';
+    } catch (_) {
+      errorMessage = 'Could not disconnect. Please try again.';
     }
     throw Exception(errorMessage);
   }

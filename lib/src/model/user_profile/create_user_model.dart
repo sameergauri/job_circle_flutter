@@ -484,6 +484,7 @@ class UserRequest {
   final String? profileRole;
   final String? linkdlnUrl;
   final List<String>? technicalSkills;
+  final String? coverPhotoUrl;
 
   UserRequest({
     this.alternateNo,
@@ -524,6 +525,7 @@ class UserRequest {
     this.profileRole,
     this.linkdlnUrl,
     this.technicalSkills,
+    this.coverPhotoUrl,
   });
 
   UserRequest copyWith({
@@ -565,6 +567,7 @@ class UserRequest {
     String? profileRole,
     String? linkdlnUrl,
     List<String>? technicalSkills,
+    String? coverPhotoUrl,
   }) {
     return UserRequest(
       alternateNo: alternateNo ?? this.alternateNo,
@@ -606,6 +609,7 @@ class UserRequest {
       profileRole: profileRole ?? this.profileRole,
       linkdlnUrl: linkdlnUrl ?? this.linkdlnUrl,
       technicalSkills: technicalSkills ?? this.technicalSkills,
+      coverPhotoUrl: coverPhotoUrl ?? this.coverPhotoUrl,
     );
   }
 
@@ -657,6 +661,7 @@ class UserRequest {
       technicalSkills: (json['technicalSkills'] as List?)
           ?.map((e) => e.toString())
           .toList(),
+      coverPhotoUrl: json['coverPhotoUrl'],
     );
   }
 
@@ -700,6 +705,7 @@ class UserRequest {
       "profileRole": profileRole,
       "linkdlnUrl": linkdlnUrl,
       "technicalSkills": technicalSkills,
+      "coverPhotoUrl": coverPhotoUrl,
     };
   }
 }
@@ -918,5 +924,3 @@ class UserProjectRequest {
     };
   }
 }
-
-

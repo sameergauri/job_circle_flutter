@@ -2,18 +2,66 @@ import 'package:flutter/material.dart';
 import 'package:job_circle/custom_icon_url.dart';
 import 'package:job_circle/global.dart';
 import 'package:job_circle/src/constants/colors.dart';
-import 'package:job_circle/src/model/integrated_chat/connection_profile_summary.dart';
+import 'package:job_circle/src/model/user_profile/user_model.dart';
+import 'package:job_circle/src/screen/integrated_chat/chatprofile/chat_profile_sections.dart';
+import 'package:job_circle/src/services/user_services/user_services.dart';
 import 'package:job_circle/src/widgets/text/custom_text.dart';
 
-class ConnectionProfileScreen extends StatelessWidget {
-  final ConnectionProfileSummary profile;
+class ConnectionProfileScreen extends StatefulWidget {
   final Widget? actionButton;
+
+  /// The profile being viewed — this screen's entire header and body are
+  /// driven by this user's full profile (`GET /api/v1/users/{userId}`),
+  /// fetched fresh here rather than from any summary passed in.
+  final int? userId;
+
+  /// The signed-in (viewing) user's id — passed through to the fetch as
+  /// `mutualWithUserId`/`viewerUserId` so the backend can compute this
+  /// profile's connection/mutual-connection counts relative to them.
+  final int? anotherUserId;
 
   const ConnectionProfileScreen({
     super.key,
-    required this.profile,
     this.actionButton,
+    this.userId,
+    this.anotherUserId,
   });
+
+  @override
+  State<ConnectionProfileScreen> createState() =>
+      _ConnectionProfileScreenState();
+}
+
+class _ConnectionProfileScreenState extends State<ConnectionProfileScreen> {
+  ProfileModel? _fetchedProfile;
+  bool _isLoadingProfile = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final userId = widget.userId;
+    if (userId != null && userId > 0) {
+      _isLoadingProfile = true;
+      UserServices.getUserDetailById(
+            userId,
+            anotherUserId: widget.anotherUserId,
+          )
+          .then((value) {
+            if (!mounted) return;
+            setState(() {
+              _fetchedProfile = value;
+              _isLoadingProfile = false;
+            });
+          })
+          .catchError((_) {
+            if (!mounted) return;
+            setState(() => _isLoadingProfile = false);
+          });
+    }
+  }
+
+  int get _connectionCount => _fetchedProfile?.connectionCount ?? 0;
+  int get _mutualConnectionCount => _fetchedProfile?.mutualConnectionCount ?? 0;
 
   double _responsiveAvatarSize(double screenWidth) {
     return (screenWidth * 0.24).clamp(78.0, 108.0);
@@ -30,7 +78,7 @@ class ConnectionProfileScreen extends StatelessWidget {
   }
 
   Widget _genderFallbackAvatar(double size, AppColors colors) {
-    final gender = profile.gender?.trim().toLowerCase();
+    final gender = _fetchedProfile?.gender?.trim().toLowerCase();
     final ringColor = colors.darkBlue ?? const Color(0xFF1877F2);
     if (gender == 'male') {
       return Container(
@@ -81,7 +129,7 @@ class ConnectionProfileScreen extends StatelessWidget {
   }
 
   Widget _avatar(double size, AppColors colors) {
-    final avatar = profile.profileImageUrl?.trim();
+    final avatar = _fetchedProfile?.profilePic?.trim();
     if (avatar == null ||
         avatar.isEmpty ||
         avatar == 'null' ||
@@ -113,37 +161,83 @@ class ConnectionProfileScreen extends StatelessWidget {
     );
   }
 
-  Widget? _roleLine(AppColors colors, double scale) {
-    final role = profile.role?.trim() ?? '';
-    final company = profile.companyName?.trim() ?? '';
-    if (role.isEmpty && company.isEmpty) return null;
+  /// Same fallback chain as the user's own profile page's subheadline:
+  /// headline, else latest experience ("job title at company"), else
+  /// latest education ("degree from university").
+  String _subHeadlineText() {
+    final profile = _fetchedProfile;
+    if (profile == null) return '';
+    final headline = profile.profileHeadline?.trim();
+    if (headline != null && headline.isNotEmpty && headline != 'null') {
+      return headline;
+    }
+    final experiences = profile.experiences;
+    if (experiences != null && experiences.isNotEmpty) {
+      final exp = experiences.first;
+      return "${exp.jobTitle ?? ''} at ${exp.companyName ?? ''}".trim();
+    }
+    final education = profile.educationDetails;
+    if (education != null && education.isNotEmpty) {
+      final edu = education.first;
+      return "${edu.degreeSpc ?? ''} from ${edu.university ?? ''}".trim();
+    }
+    return '';
+  }
 
-    final cleanRole = (role == 'null' || role == 'NULL') ? '' : role;
-    final cleanCompany = (company == 'null' || company == 'NULL')
-        ? ''
-        : company;
-    final text = [
-      cleanRole,
-      cleanCompany,
-    ].where((s) => s.isNotEmpty).join(' - ');
-    if (text.isEmpty) return null;
+  String _capitalizeFirstLetter(String text) {
+    if (text.isEmpty) return '';
+    return text[0].toUpperCase() + text.substring(1);
+  }
 
-    return customText(
-      title: text,
-      fontSize: 14 * scale,
-      color: colors.headingColor,
-      textAlign: TextAlign.center,
-      maxlines: 2,
-      overflow: TextOverflow.ellipsis,
+  String _formatLocality(String locality) {
+    final parts = locality.split(',');
+    if (parts.length >= 2) {
+      return '${parts[0].trim()}, ${parts[1].trim()}';
+    }
+    return locality;
+  }
+
+  /// The viewed user's cover photo as the banner background when they have
+  /// one; otherwise just the existing plain banner color, unchanged.
+  Widget _coverBanner(double height, Color fallbackColor) {
+    final coverUrl = _fetchedProfile?.coverPhotoUrl?.trim();
+    final hasCover =
+        coverUrl != null &&
+        coverUrl.isNotEmpty &&
+        coverUrl != 'null' &&
+        coverUrl != 'NULL';
+    if (!hasCover) {
+      return Container(
+        width: double.infinity,
+        height: height,
+        color: fallbackColor,
+      );
+    }
+    final resolvedUrl =
+        coverUrl.startsWith('http://') || coverUrl.startsWith('https://')
+        ? coverUrl
+        : '${GlobalConstants.Image_url}$coverUrl';
+    return SizedBox(
+      width: double.infinity,
+      height: height,
+      child: Image.network(
+        resolvedUrl,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) =>
+            Container(width: double.infinity, height: height, color: fallbackColor),
+      ),
     );
   }
 
   Widget? _locationLine(AppColors colors, double scale) {
-    final city = profile.city?.trim() ?? '';
-    final state = profile.state?.trim() ?? '';
-    final cleanCity = (city == 'null' || city == 'NULL') ? '' : city;
-    final cleanState = (state == 'null' || state == 'NULL') ? '' : state;
-    final text = [cleanCity, cleanState].where((s) => s.isNotEmpty).join(', ');
+    final location = _fetchedProfile?.userLocation?.trim();
+    if (location == null ||
+        location.isEmpty ||
+        location == 'null' ||
+        location == 'NULL') {
+      return null;
+    }
+    final text = _capitalizeFirstLetter(_formatLocality(location));
     if (text.isEmpty) return null;
 
     return Row(
@@ -155,62 +249,22 @@ class ConnectionProfileScreen extends StatelessWidget {
         Flexible(
           child: customText(
             title: text,
+            softwrap: true,
+            maxlines: 2,
             fontSize: 13 * scale,
+            fontWeight: FontWeight.w500,
             color: colors.subTitleColor,
             textAlign: TextAlign.center,
-            maxlines: 2,
-            overflow: TextOverflow.ellipsis,
           ),
         ),
       ],
     );
   }
 
-  Widget _statColumn(
-    String value,
-    String label,
-    AppColors colors,
-    double scale,
-  ) {
-    return Expanded(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            customText(
-              title: value,
-              fontSize: 18 * scale,
-              fontWeight: FontWeight.bold,
-              color: colors.headingColor,
-              textAlign: TextAlign.center,
-              maxlines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            const SizedBox(height: 3),
-            customText(
-              title: label,
-              fontSize: 12 * scale,
-              color: colors.subTitleColor,
-              textAlign: TextAlign.center,
-              maxlines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final colors = context.appColors;
-    final headline = profile.profileHeadline?.trim();
-    final hasHeadline =
-        headline != null &&
-        headline.isNotEmpty &&
-        headline != 'null' &&
-        headline != 'NULL';
+    final subHeadlineText = _subHeadlineText();
 
     // Reference image ke hisaab se top bar aur header banner ka matching grey tone
     final headerSurfaceColor =
@@ -231,9 +285,12 @@ class ConnectionProfileScreen extends StatelessWidget {
           final bannerHeight = _responsiveBannerHeight(avatarSize);
           final overlap = avatarSize * 0.45;
           final horizontalPad = (width * 0.06).clamp(16.0, 32.0);
-          final roleLine = _roleLine(colors, scale);
           final locationLine = _locationLine(colors, scale);
           final verifiedColor = colors.darkBlue ?? const Color(0xFF1877F2);
+          final name = _fetchedProfile == null
+              ? ''
+              : '${_fetchedProfile!.firstName ?? ''} ${_fetchedProfile!.lastName ?? ''}'
+                    .trim();
 
           return CustomScrollView(
             slivers: [
@@ -264,11 +321,7 @@ class ConnectionProfileScreen extends StatelessWidget {
                         child: Stack(
                           clipBehavior: Clip.none,
                           children: [
-                            Container(
-                              width: double.infinity,
-                              height: bannerHeight,
-                              color: headerSurfaceColor,
-                            ),
+                            _coverBanner(bannerHeight, headerSurfaceColor),
                             Positioned(
                               top: bannerHeight - overlap,
                               left: 0,
@@ -287,128 +340,114 @@ class ConnectionProfileScreen extends StatelessWidget {
                           ],
                         ),
                       ),
-                      SizedBox(height: 10 * scale),
-                      Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: horizontalPad,
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Flexible(
-                              child: customText(
-                                title: profile.name,
-                                fontSize: 18 * scale,
-                                fontWeight: FontWeight.bold,
-                                color: colors.headingColor,
-                                textAlign: TextAlign.center,
-                                maxlines: 2,
-                                overflow: TextOverflow.ellipsis,
+                      SizedBox(height: 6 * scale),
+                      if (_fetchedProfile == null && _isLoadingProfile)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 12),
+                          child: CircularProgressIndicator(),
+                        )
+                      else ...[
+                        Padding(
+                          padding: EdgeInsets.only(
+                            left: horizontalPad,
+                            right: horizontalPad,
+                            top: 4 * scale,
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(
+                                child: customText(
+                                  title: name,
+                                  fontSize: 18 * scale,
+                                  fontWeight: FontWeight.bold,
+                                  color: colors.headingColor,
+                                  textAlign: TextAlign.center,
+                                  maxlines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
-                            ),
-                            const SizedBox(width: 6),
-                            Icon(
-                              Icons.verified,
-                              size: 18 * scale,
-                              color: verifiedColor,
-                            ),
-                          ],
+                              if (_fetchedProfile?.isUserVerified == true)
+                                Padding(
+                                  padding: const EdgeInsets.only(left: 5),
+                                  child: Image.asset(
+                                    CustomAssetUrl.verifyIcon,
+                                    height: 16 * scale,
+                                    color: verifiedColor,
+                                  ),
+                                ),
+                            ],
+                          ),
                         ),
-                      ),
-                      if (roleLine != null) ...[
-                        SizedBox(height: 6 * scale),
+                        if (locationLine != null) ...[
+                          SizedBox(height: 2 * scale),
+                          Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: horizontalPad,
+                            ),
+                            child: locationLine,
+                          ),
+                        ],
+                        if (subHeadlineText.isNotEmpty) ...[
+                          SizedBox(height: 3 * scale),
+                          Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: horizontalPad,
+                            ),
+                            child: customText(
+                              title: subHeadlineText,
+                              softwrap: true,
+                              maxlines: 3,
+                              textAlign: TextAlign.center,
+                              fontSize: 14 * scale,
+                              fontWeight: FontWeight.normal,
+                              color: colors.headingColor,
+                            ),
+                          ),
+                        ],
+                        SizedBox(height: 8 * scale),
                         Padding(
                           padding: EdgeInsets.symmetric(
                             horizontal: horizontalPad,
-                          ),
-                          child: roleLine,
-                        ),
-                      ],
-                      if (locationLine != null) ...[
-                        SizedBox(height: 4 * scale),
-                        Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: horizontalPad,
-                          ),
-                          child: locationLine,
-                        ),
-                      ],
-                      if (hasHeadline) ...[
-                        SizedBox(height: 12 * scale),
-                        Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: (width * 0.075).clamp(18.0, 36.0),
                           ),
                           child: customText(
-                            title: headline,
-                            fontSize: 13 * scale,
+                            title: '$_connectionCount Connection',
+                            fontSize: 15 * scale,
+                            fontWeight: FontWeight.bold,
+                            color: verifiedColor,
+                            textAlign: TextAlign.center,
+                            maxlines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        SizedBox(height: 2 * scale),
+                        Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: horizontalPad,
+                          ),
+                          child: customText(
+                            title: '$_mutualConnectionCount Mutual Connection',
+                            fontSize: 12 * scale,
+                            fontStyle: FontStyle.italic,
                             color: colors.subTitleColor,
                             textAlign: TextAlign.center,
-                            maxlines: 3,
+                            maxlines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
                       ],
-                      SizedBox(height: 16 * scale),
-                      Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: horizontalPad,
-                        ),
-                        child: customText(
-                          title: '${profile.connectionCount} Connection',
-                          fontSize: 15 * scale,
-                          fontWeight: FontWeight.bold,
-                          color: verifiedColor,
-                          textAlign: TextAlign.center,
-                          maxlines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      SizedBox(height: 3 * scale),
-                      Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: horizontalPad,
-                        ),
-                        child: customText(
-                          title:
-                              '${profile.mutualConnectionCount} Mutual Connection',
-                          fontSize: 12 * scale,
-                          fontStyle: FontStyle.italic,
-                          color: colors.subTitleColor,
-                          textAlign: TextAlign.center,
-                          maxlines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      SizedBox(height: 20 * scale),
-                      Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: horizontalPad * 0.75,
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                          children: [
-                            _statColumn(
-                              '${profile.connectionCount}',
-                              'Connection',
-                              colors,
-                              scale,
-                            ),
-                            _statColumn('NA', 'Following', colors, scale),
-                            _statColumn('NA', 'Follower', colors, scale),
-                          ],
-                        ),
-                      ),
-                      if (actionButton != null) ...[
-                        SizedBox(height: 20 * scale),
+                      if (widget.actionButton != null) ...[
+                        SizedBox(height: 12 * scale),
                         Padding(
                           padding: EdgeInsets.symmetric(
                             horizontal: horizontalPad,
                           ),
-                          child: actionButton!,
+                          child: widget.actionButton!,
                         ),
                       ],
+                      //SizedBox(height: 16 * scale),
+                      if (_fetchedProfile != null) ..._profileSections(colors),
                       SizedBox(height: 24 * scale),
                     ],
                   ),
@@ -419,5 +458,79 @@ class ConnectionProfileScreen extends StatelessWidget {
         },
       ),
     );
+  }
+
+  /// Read-only section view — mirrors the order/visibility rules of the
+  /// user's own profile page, minus Career Preference (salary/notice
+  /// period expectations aren't shown on someone else's connection
+  /// profile) and with zero edit affordances anywhere.
+  List<Widget> _profileSections(AppColors colors) {
+    final data = _fetchedProfile!;
+    final divider = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Divider(color: colors.bottomsheerCard1Color, thickness: 6),
+    );
+    final mergedSkills = mergeChatProfileSkills(data);
+    final sections = <Widget>[];
+
+    final bio = data.bio?.trim();
+    if (bio != null && bio.isNotEmpty && bio != 'null') {
+      sections.add(divider);
+      sections.add(ChatProfileSummarySection(bio: bio));
+    }
+    if (data.experiences != null && data.experiences!.isNotEmpty) {
+      sections.add(divider);
+      sections.add(
+        ChatProfileExperienceSection(experiences: data.experiences!),
+      );
+    }
+    if (data.educationDetails != null && data.educationDetails!.isNotEmpty) {
+      sections.add(divider);
+      sections.add(
+        ChatProfileEducationSection(educationDetails: data.educationDetails!),
+      );
+    }
+    if (data.certifications != null && data.certifications!.isNotEmpty) {
+      sections.add(divider);
+      sections.add(
+        ChatProfileCertificationSection(certifications: data.certifications!),
+      );
+    }
+    if (data.projects != null && data.projects!.isNotEmpty) {
+      sections.add(divider);
+      sections.add(ChatProfileProjectSection(projects: data.projects!));
+    }
+    if (data.awardsAndAchievements != null &&
+        data.awardsAndAchievements!.isNotEmpty) {
+      sections.add(divider);
+      sections.add(
+        ChatProfileAwardSection(awards: data.awardsAndAchievements!),
+      );
+    }
+    if (mergedSkills.isNotEmpty) {
+      sections.add(divider);
+      sections.add(
+        ChatProfileSkillChipsSection(
+          title: 'Skills',
+          iconUrl: CustomAssetUrl.skillicon,
+          skills: mergedSkills,
+        ),
+      );
+    }
+    if (data.technicalSkills != null && data.technicalSkills!.isNotEmpty) {
+      sections.add(divider);
+      sections.add(
+        ChatProfileSkillChipsSection(
+          title: 'Technical Skills',
+          iconUrl: CustomIconUrl.techSkillIcon,
+          skills: data.technicalSkills!,
+        ),
+      );
+    }
+    if (data.languagesKnown != null && data.languagesKnown!.isNotEmpty) {
+      sections.add(divider);
+      sections.add(ChatProfileLanguageSection(languages: data.languagesKnown!));
+    }
+    return sections;
   }
 }

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_contacts/flutter_contacts.dart' show PermissionStatus;
 import 'package:geolocator/geolocator.dart' show Position;
 import 'package:job_circle/src/constants/enum.dart';
+import 'package:job_circle/src/model/integrated_chat/chat_connection_models.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_conversation_model.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_enums.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_label_model.dart';
@@ -1099,6 +1100,12 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
         // finds it already in the inbox instead of re-fetching.
         _handleConversationUpsertEvent(data);
         break;
+      case 'CONNECTION_DISCONNECTED':
+        _applyConnectionStatusEvent(data, connected: false);
+        break;
+      case 'CONNECTION_RECONNECTED':
+        _applyConnectionStatusEvent(data, connected: true);
+        break;
       case 'MESSAGE':
       default:
         _applyIncomingMessage(ChatMessage.fromJson(data));
@@ -1273,6 +1280,19 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
     // actually sent in it. The conversationId just saved onto the contact
     // above is already enough to open the chat screen directly if the
     // user navigates there from the (now CONNECTED) contact.
+    //
+    // But if this conversationId IS already in `_conversations` (a
+    // reconnect — the same old thread after a disconnect, not a brand new
+    // one), that cached copy is still flagged disconnected/canSendMessage
+    // false from before, and nothing else would ever refresh it on this
+    // side (the requester never calls respondToRequest, which is the only
+    // other place that upserts the backend's freshly-reconnected
+    // conversation). A real re-fetch — not a local flag flip — both fixes
+    // this and surfaces it if the backend itself still has it locked.
+    if (conversationId is int &&
+        _conversations.any((c) => c.id == conversationId)) {
+      unawaited(loadConversations());
+    }
     notifyListeners();
   }
 
@@ -1759,6 +1779,18 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
     required int requestId,
     required bool accept,
   }) async {
+    // Captured before the removal below — used to upsert a My Circle entry
+    // directly from the request's own sender fields when this person isn't
+    // already in `_contacts` (see `_upsertAcceptedContact`'s doc comment for
+    // why that's needed instead of just calling `refreshContacts()`).
+    IncomingChatRequest? sourceRequest;
+    for (final r in _incomingRequests) {
+      if (r.requestId == requestId) {
+        sourceRequest = r;
+        break;
+      }
+    }
+
     final result = await IntegratedChatApiService.respondToChatRequest(
       requestId: requestId,
       accept: accept,
@@ -1783,17 +1815,81 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
             );
       _persistContactCache();
     } else if (accept) {
-      // The request's sender isn't in our locally cached contacts (e.g.
-      // the New Chat screen was never opened/synced since they sent it) —
-      // a full resync picks them up as CONNECTED, instead of leaving My
-      // Circle stale until a manual pull-to-refresh.
-      unawaited(refreshContacts());
+      final conversationId = result.conversationId ?? result.conversation?.id;
+      if (sourceRequest != null && conversationId != null) {
+        // The request's sender isn't in our locally cached contacts (e.g.
+        // they aren't in this device's own phonebook at all) — upsert them
+        // into My Circle directly from the request's own fields so they
+        // show up immediately, instead of depending on `refreshContacts()`
+        // (which only ever matches the device's phonebook and would never
+        // surface someone who isn't in it).
+        _upsertAcceptedContact(sourceRequest, conversationId);
+      } else {
+        unawaited(refreshContacts());
+      }
     }
     if (accept && result.conversation != null) {
       _upsertConversation(result.conversation!);
     }
     notifyListeners();
     return result;
+  }
+
+  /// Upserts the sender of an accepted incoming request into [_contacts] as
+  /// CONNECTED, deduplicating by phone (when the request carries one) or by
+  /// `userId` otherwise — mirrors [_applySentRequestToContact]'s synthetic
+  /// insert for the same reason: this person may not be in the device's own
+  /// phonebook, so a plain [refreshContacts] would never surface them (and
+  /// would even silently drop a synthetic entry already inserted here, since
+  /// it rebuilds `_contacts` strictly from the device's phonebook).
+  void _upsertAcceptedContact(IncomingChatRequest request, int conversationId) {
+    final normalizedPhone =
+        request.senderMobile != null && request.senderMobile!.isNotEmpty
+        ? ContactCacheService.normalizePhone(request.senderMobile!)
+        : null;
+
+    int index = (normalizedPhone != null && normalizedPhone.isNotEmpty)
+        ? _contacts.indexWhere((c) => c.normalizedPhone == normalizedPhone)
+        : -1;
+    if (index == -1) {
+      index = _contacts.indexWhere((c) => c.userId == request.senderId);
+    }
+
+    if (index != -1) {
+      _contacts[index] = _contacts[index].copyWith(
+        fullName: request.senderName,
+        profileImageUrl: request.senderProfileImageUrl,
+        relationship: ContactRelationship.connected,
+        conversationId: conversationId,
+        clearRequestId: true,
+      );
+    } else {
+      _contacts.insert(
+        0,
+        SyncedContact(
+          deviceContactId: normalizedPhone ?? 'user-${request.senderId}',
+          displayName: request.senderName,
+          phone: request.senderMobile ?? '',
+          normalizedPhone: normalizedPhone ?? '',
+          userId: request.senderId,
+          fullName: request.senderName,
+          profileImageUrl: request.senderProfileImageUrl,
+          usertype: request.senderUsertype,
+          role: request.senderRole,
+          relationship: ContactRelationship.connected,
+          conversationId: conversationId,
+          profileHeadline: request.profileHeadline,
+          latestExperience: request.latestExperience,
+          latestEducation: request.latestEducation,
+          city: request.city,
+          state: request.state,
+          connectionCount: request.connectionCount,
+          mutualConnectionCount: request.mutualConnectionCount,
+          gender: request.gender,
+        ),
+      );
+    }
+    _persistContactCache();
   }
 
   /// `POST /api/v1/chat/connect-by-phone` — the Job Detail page's Chat
@@ -3162,6 +3258,105 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
       // (background 15s refresh, pull-to-refresh, or the MESSAGE event's
       // own not-found fallback) reconciles the real state regardless.
     }
+  }
+
+  /// `POST /api/v1/chat/connections/{targetUserId}/disconnect` — the
+  /// Connections tab's Disconnect action. Applies the result locally
+  /// (conversation stays, messages stay, just locked) instead of waiting
+  /// for the next full refresh, and removes [targetUserId] from the
+  /// Connection list (they're `canRequest` again, same as anyone never
+  /// connected — exactly what lets [sendChatRequest] reconnect later).
+  Future<ChatDisconnectResult> disconnectUser(int targetUserId) async {
+    final result = await IntegratedChatApiService.disconnectConnection(
+      targetUserId,
+    );
+    _applyDisconnectLocally(targetUserId, result);
+    return result;
+  }
+
+  void _applyDisconnectLocally(int targetUserId, ChatDisconnectResult result) {
+    if (result.conversation != null) {
+      _upsertConversation(result.conversation!);
+    } else {
+      final message =
+          result.message ?? 'No more connection with the user';
+      final ids = <int>{
+        ...result.conversationIds,
+        if (result.conversationId != null) result.conversationId!,
+      };
+      for (final id in ids) {
+        final index = _conversations.indexWhere((c) => c.id == id);
+        if (index == -1) continue;
+        _conversations[index] = _conversations[index].copyWith(
+          connected: false,
+          connectionStatus: 'DISCONNECTED',
+          connectionStatusMessage: message,
+          disconnectedByUserId: result.disconnectedByUserId,
+          disconnectedAt: result.disconnectedAt,
+          canSendMessage: false,
+          canViewProfile: false,
+        );
+      }
+    }
+
+    final contactIndex = _contacts.indexWhere((c) => c.userId == targetUserId);
+    if (contactIndex != -1) {
+      _contacts[contactIndex] = _contacts[contactIndex].copyWith(
+        relationship: ContactRelationship.canRequest,
+      );
+      _persistContactCache();
+    }
+    notifyListeners();
+  }
+
+  /// `CONNECTION_DISCONNECTED` / `CONNECTION_RECONNECTED` STOMP event —
+  /// sent to both participants, so whichever side didn't initiate it still
+  /// locks/unlocks its own chat list + chat detail screen immediately.
+  void _applyConnectionStatusEvent(
+    Map<String, dynamic> data, {
+    required bool connected,
+  }) {
+    final event = ChatConnectionStatusEvent.fromJson(data);
+    if (event.conversation != null) {
+      _upsertConversation(event.conversation!);
+    } else {
+      final ids = <int>{
+        ...event.conversationIds,
+        if (event.conversationId != null) event.conversationId!,
+      };
+      for (final id in ids) {
+        final index = _conversations.indexWhere((c) => c.id == id);
+        if (index == -1) continue;
+        _conversations[index] = _conversations[index].copyWith(
+          connected: connected,
+          connectionStatus: connected ? 'CONNECTED' : 'DISCONNECTED',
+          connectionStatusMessage:
+              event.message ?? 'No more connection with the user',
+          clearConnectionStatusMessage: connected,
+          canSendMessage: connected,
+          canViewProfile: connected,
+        );
+      }
+    }
+
+    // Whichever of actorUserId/otherUserId isn't this signed-in user is the
+    // counterpart whose My Circle entry needs updating.
+    final counterpart = event.actorUserId != _currentUserId
+        ? event.actorUserId
+        : event.otherUserId;
+    if (counterpart != null) {
+      final contactIndex = _contacts.indexWhere((c) => c.userId == counterpart);
+      if (contactIndex != -1) {
+        _contacts[contactIndex] = _contacts[contactIndex].copyWith(
+          relationship: connected
+              ? ContactRelationship.connected
+              : ContactRelationship.canRequest,
+          conversationId: event.conversationId,
+        );
+        _persistContactCache();
+      }
+    }
+    notifyListeners();
   }
 
   void _removeConversationLocally(int conversationId) {

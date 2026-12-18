@@ -9,12 +9,15 @@ import 'package:job_circle/src/model/user_profile/user_model.dart';
 import 'package:job_circle/src/utils/shared_preference/shared_preference.dart';
 
 class UserServices {
-  static Future<ProfileModel> getUserDetailById(int userid) async {
-   
+  static Future<ProfileModel> getUserDetailById(
+    int userid, {
+    int? anotherUserId,
+  }) async {
+    final url = anotherUserId != null
+        ? "${GlobalConstants.getUserDetailUsinguid}$userid?mutualWithUserId=$anotherUserId&viewerUserId=$anotherUserId"
+        : "${GlobalConstants.getUserDetailUsinguid}$userid";
 
-    final response = await http.get(
-      Uri.parse("${GlobalConstants.getUserDetailUsinguid}$userid"),
-    );
+    final response = await http.get(Uri.parse(url));
     if (response.statusCode == 200) {
       final parsedResponse = json.decode(response.body);  
       if (parsedResponse.containsKey("data")) {

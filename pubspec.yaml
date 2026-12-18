@@ -75,6 +75,8 @@ dependencies:
   geolocator: ^13.0.1
   # For integrated chat composer's camera button (capture-and-send a photo)
   image_picker: ^1.1.2
+  # For cropping the profile cover photo to its banner aspect ratio before upload
+  image_cropper: ^8.1.0
 
 dependency_overrides:
    file_picker: ^12.1.3

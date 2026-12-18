@@ -4,13 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:job_circle/custom_icon_url.dart';
 import 'package:job_circle/global.dart';
 import 'package:job_circle/src/constants/colors.dart';
+import 'package:job_circle/src/constants/enum.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_request_model.dart';
-import 'package:job_circle/src/model/integrated_chat/connection_profile_summary.dart';
 import 'package:job_circle/src/model/integrated_chat/synced_contact_model.dart';
 import 'package:job_circle/src/screen/integrated_chat/connection_profile_screen.dart';
 import 'package:job_circle/src/provider/integrated_chat/integrated_chat_provider.dart';
 import 'package:job_circle/src/screen/integrated_chat/integrated_chat_detail_screen.dart';
 import 'package:job_circle/src/screen/integrated_chat/integrated_chat_list_screen.dart';
+import 'package:job_circle/src/utils/shared_preference/shared_preference.dart';
 import 'package:job_circle/src/widgets/text/custom_text.dart';
 import 'package:provider/provider.dart';
 
@@ -407,12 +408,13 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
       context,
       MaterialPageRoute(
         builder: (profileContext) => ConnectionProfileScreen(
-          profile: ConnectionProfileSummary.fromIncomingRequest(request),
           actionButton: _acceptRejectButton(
             profileContext,
             request,
             profileContext.appColors,
           ),
+          userId: request.senderId,
+          anotherUserId: SharedPrefsHelper.getInt(ESharedPreferences.user_id),
         ),
       ),
     );

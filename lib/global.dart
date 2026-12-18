@@ -319,4 +319,9 @@ class GlobalConstants {
   // POST body: { "phone": "...", "message": "..." (optional, max 500 chars) }.
   static const integratedChatConnectByPhoneUrl =
       '$_integratedChatBaseUrl/connect-by-phone';
+
+  // ---- Disconnect / reconnect (Connections tab) ----
+  // Append "<targetUserId>/disconnect" — POST, no body.
+  static const integratedChatConnectionsUrl =
+      '$_integratedChatBaseUrl/connections';
 }

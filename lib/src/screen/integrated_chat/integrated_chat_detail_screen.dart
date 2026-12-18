@@ -11,6 +11,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:job_circle/custom_icon_url.dart';
 import 'package:job_circle/src/constants/colors.dart';
 import 'package:job_circle/src/constants/custom_snackbar.dart';
+import 'package:job_circle/src/constants/enum.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_enums.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_message_metadata.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_message_model.dart';
@@ -18,10 +19,12 @@ import 'package:job_circle/src/model/integrated_chat/quick_reply_model.dart';
 import 'package:job_circle/src/provider/integrated_chat/integrated_chat_provider.dart';
 import 'package:job_circle/src/screen/integrated_chat/chat_avatar.dart';
 import 'package:job_circle/src/screen/integrated_chat/chat_label_sheets.dart';
+import 'package:job_circle/src/screen/integrated_chat/connection_profile_screen.dart';
 import 'package:job_circle/src/screen/integrated_chat/contact_picker_screen.dart';
 import 'package:job_circle/src/screen/integrated_chat/forward_message_screen.dart';
 import 'package:job_circle/src/screen/integrated_chat/location_picker_screen.dart';
 import 'package:job_circle/src/services/integrated_chat/integrated_chat_api_service.dart';
+import 'package:job_circle/src/utils/shared_preference/shared_preference.dart';
 import 'package:job_circle/src/widgets/custom_network_image.dart';
 import 'package:job_circle/src/widgets/text/custom_text.dart';
 import 'package:open_file/open_file.dart';
@@ -2957,6 +2960,22 @@ class _IntegratedChatDetailScreenState
     await _audioPlayer.play(DeviceFileSource(localPath));
   }
 
+  /// AppBar name/avatar tap — opens the other participant's connection
+  /// profile, same read-only view as from Chat Requests / My Circle, minus
+  /// any accept/reject/connect action since there's nothing to act on for
+  /// someone you're already chatting with.
+  void _openConnectionProfile() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ConnectionProfileScreen(
+          userId: widget.receiverId,
+          anotherUserId: SharedPrefsHelper.getInt(ESharedPreferences.user_id),
+        ),
+      ),
+    );
+  }
+
   void _openImagePreview(String url) {
     showDialog(
       context: context,
@@ -3212,6 +3231,42 @@ class _IntegratedChatDetailScreenState
       child: CircleAvatar(
         backgroundColor: colors.bottomsheetbgColor,
         child: Icon(Icons.mic_rounded, color: colors.darkBlue),
+      ),
+    );
+  }
+
+  /// Replaces the whole composer (input box, attach/camera, emoji, quick
+  /// replies, edit/reply banners) once either side has disconnected —
+  /// messages stay fully visible/scrollable above this, only sending is
+  /// blocked.
+  Widget _buildDisconnectedBanner(AppColors colors, String? message) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: BoxDecoration(
+        color: colors.bottomsheetbgColor,
+        border: Border(
+          top: BorderSide(
+            color: colors.bottomsheerCard1Color ?? Colors.grey.shade300,
+          ),
+        ),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.link_off_rounded, size: 16, color: colors.subTitleColor),
+          const SizedBox(width: 8),
+          Flexible(
+            child: customText(
+              title: message ?? 'No more connection with the user',
+              fontSize: 13,
+              color: colors.subTitleColor,
+              textAlign: TextAlign.center,
+              maxlines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -3672,6 +3727,15 @@ class _IntegratedChatDetailScreenState
   @override
   Widget build(BuildContext context) {
     final colors = context.appColors;
+    final conversation = context
+        .watch<IntegratedChatProvider>()
+        .conversationById(widget.conversationId);
+    final canViewProfile = conversation?.canViewProfile ?? true;
+    final isDisconnected =
+        conversation != null &&
+        (!conversation.canSendMessage ||
+            conversation.connected == false ||
+            conversation.connectionStatus == 'DISCONNECTED');
 
     return Scaffold(
       backgroundColor: colors.bgColor,
@@ -3684,56 +3748,60 @@ class _IntegratedChatDetailScreenState
               titleSpacing: 0,
               title: _isSearchingMessages
                   ? _buildInlineSearchTitle(colors)
-                  : Row(
-                      children: [
-                        ChatAvatar(
-                          radius: 18,
-                          avatarUrl: widget.avatarUrl,
-                          gender: widget.gender,
-                          title: widget.title,
-                          colorSeed: widget.conversationId,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Consumer<IntegratedChatProvider>(
-                            builder: (context, provider, _) {
-                              final typing = provider.isOtherPartyTyping(
-                                widget.conversationId,
-                              );
-                              final presence = provider.presenceFor(
-                                widget.receiverId,
-                              );
-                              final presenceLabel = presence != null
-                                  ? IntegratedChatProvider.formatPresence(
-                                      presence,
-                                      isTyping: typing,
-                                    )
-                                  : (typing ? 'typing...' : '');
-                              return Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  customText(
-                                    title: widget.title,
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.bold,
-                                    color: colors.headingColor,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  if (presenceLabel.isNotEmpty)
-                                    customText(
-                                      title: presenceLabel,
-                                      fontSize: 11,
-                                      color: typing
-                                          ? colors.chatIconColor
-                                          : colors.subTitleColor,
-                                    ),
-                                ],
-                              );
-                            },
+                  : GestureDetector(
+                      onTap: canViewProfile ? _openConnectionProfile : null,
+                      behavior: HitTestBehavior.opaque,
+                      child: Row(
+                        children: [
+                          ChatAvatar(
+                            radius: 18,
+                            avatarUrl: widget.avatarUrl,
+                            gender: widget.gender,
+                            title: widget.title,
+                            colorSeed: widget.conversationId,
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Consumer<IntegratedChatProvider>(
+                              builder: (context, provider, _) {
+                                final typing = provider.isOtherPartyTyping(
+                                  widget.conversationId,
+                                );
+                                final presence = provider.presenceFor(
+                                  widget.receiverId,
+                                );
+                                final presenceLabel = presence != null
+                                    ? IntegratedChatProvider.formatPresence(
+                                        presence,
+                                        isTyping: typing,
+                                      )
+                                    : (typing ? 'typing...' : '');
+                                return Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    customText(
+                                      title: widget.title,
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.bold,
+                                      color: colors.headingColor,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    if (presenceLabel.isNotEmpty)
+                                      customText(
+                                        title: presenceLabel,
+                                        fontSize: 11,
+                                        color: typing
+                                            ? colors.chatIconColor
+                                            : colors.subTitleColor,
+                                      ),
+                                  ],
+                                );
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
               actions: _isSearchingMessages
                   ? [
@@ -4013,115 +4081,126 @@ class _IntegratedChatDetailScreenState
                 },
               ),
             ),
-            SafeArea(
-              top: false,
-              child: Container(
-                // color: colors.appbarColor,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (_editingMessage != null)
-                      _buildEditBanner(colors)
-                    else if (_replyingTo != null)
-                      _buildReplyBanner(colors),
-                    _buildQuickReplyPanel(colors),
-                    Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 6,
-                          ),
-                          child: _isRecording
-                              ? _buildRecordingControls(colors)
-                              : Row(
-                                  children: [
-                                    Expanded(
-                                      child: TextField(
-                                        controller: _controller,
-                                        focusNode: _composerFocusNode,
-                                        textCapitalization:
-                                            TextCapitalization.sentences,
-                                        inputFormatters: [
-                                          _BulletAutoConvertFormatter(),
-                                          _NumberedListContinuationFormatter(),
-                                        ],
-                                        minLines: 1,
-                                        maxLines: 5,
-                                        onTap: () {
-                                          if (_showEmojiPicker) {
-                                            setState(
-                                              () => _showEmojiPicker = false,
-                                            );
-                                          }
-                                        },
-                                        decoration: InputDecoration(
-                                          hintText: 'Message',
-                                          filled: true,
-                                          fillColor: colors.bottomsheetbgColor,
-                                          contentPadding:
-                                              const EdgeInsets.symmetric(
-                                                horizontal: 4,
-                                                vertical: 10,
-                                              ),
-                                          prefixIcon: IconButton(
-                                            icon: _showEmojiPicker
-                                                ? Icon(
-                                                    Icons.keyboard_rounded,
-                                                    color: colors.chatIconColor,
-                                                  )
-                                                : CustomNetworkImage(
-                                                    imageUrl: CustomIconUrl
-                                                        .chatEmojiIcon,
-                                                    defaultIcon: Icons
-                                                        .emoji_emotions_outlined,
-                                                    height: 24,
-                                                    width: 24,
-                                                    // color: colors.chatIconColor,
-                                                  ),
-                                            onPressed: _toggleEmojiPicker,
-                                          ),
-                                          suffixIcon: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              IconButton(
-                                                icon: Icon(
-                                                  Icons.attach_file_rounded,
-                                                  color: colors.darkBlue,
+            if (isDisconnected)
+              SafeArea(
+                top: false,
+                child: _buildDisconnectedBanner(
+                  colors,
+                  conversation.connectionStatusMessage,
+                ),
+              )
+            else
+              SafeArea(
+                top: false,
+                child: Container(
+                  // color: colors.appbarColor,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_editingMessage != null)
+                        _buildEditBanner(colors)
+                      else if (_replyingTo != null)
+                        _buildReplyBanner(colors),
+                      _buildQuickReplyPanel(colors),
+                      Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 6,
+                            ),
+                            child: _isRecording
+                                ? _buildRecordingControls(colors)
+                                : Row(
+                                    children: [
+                                      Expanded(
+                                        child: TextField(
+                                          controller: _controller,
+                                          focusNode: _composerFocusNode,
+                                          textCapitalization:
+                                              TextCapitalization.sentences,
+                                          inputFormatters: [
+                                            _BulletAutoConvertFormatter(),
+                                            _NumberedListContinuationFormatter(),
+                                          ],
+                                          minLines: 1,
+                                          maxLines: 5,
+                                          onTap: () {
+                                            if (_showEmojiPicker) {
+                                              setState(
+                                                () => _showEmojiPicker = false,
+                                              );
+                                            }
+                                          },
+                                          decoration: InputDecoration(
+                                            hintText: 'Message',
+                                            filled: true,
+                                            fillColor:
+                                                colors.bottomsheetbgColor,
+                                            contentPadding:
+                                                const EdgeInsets.symmetric(
+                                                  horizontal: 4,
+                                                  vertical: 10,
                                                 ),
-                                                onPressed:
-                                                    _openAttachmentPicker,
-                                              ),
-                                              IconButton(
-                                                icon: Icon(
-                                                  Icons.camera_alt_rounded,
-                                                  color: colors.darkBlue,
-                                                ),
-                                                onPressed: _captureAndSendPhoto,
-                                              ),
-                                            ],
-                                          ),
-                                          border: OutlineInputBorder(
-                                            borderRadius: BorderRadius.circular(
-                                              24,
+                                            prefixIcon: IconButton(
+                                              icon: _showEmojiPicker
+                                                  ? Icon(
+                                                      Icons.keyboard_rounded,
+                                                      color:
+                                                          colors.chatIconColor,
+                                                    )
+                                                  : CustomNetworkImage(
+                                                      imageUrl: CustomIconUrl
+                                                          .chatEmojiIcon,
+                                                      defaultIcon: Icons
+                                                          .emoji_emotions_outlined,
+                                                      height: 24,
+                                                      width: 24,
+                                                      // color: colors.chatIconColor,
+                                                    ),
+                                              onPressed: _toggleEmojiPicker,
                                             ),
-                                            borderSide: BorderSide.none,
+                                            suffixIcon: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                IconButton(
+                                                  icon: Icon(
+                                                    Icons.attach_file_rounded,
+                                                    color: colors.darkBlue,
+                                                  ),
+                                                  onPressed:
+                                                      _openAttachmentPicker,
+                                                ),
+                                                IconButton(
+                                                  icon: Icon(
+                                                    Icons.camera_alt_rounded,
+                                                    color: colors.darkBlue,
+                                                  ),
+                                                  onPressed:
+                                                      _captureAndSendPhoto,
+                                                ),
+                                              ],
+                                            ),
+                                            border: OutlineInputBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(24),
+                                              borderSide: BorderSide.none,
+                                            ),
                                           ),
                                         ),
                                       ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    _buildTrailingSlot(colors),
-                                  ],
-                                ),
-                        ),
-                      ],
-                    ),
-                  ],
+                                      const SizedBox(width: 6),
+                                      _buildTrailingSlot(colors),
+                                    ],
+                                  ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
             Offstage(
               offstage: !_showEmojiPicker,
               child: SizedBox(

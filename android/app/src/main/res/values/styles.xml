@@ -15,4 +15,21 @@
     <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">
         <item name="android:windowBackground">?android:colorBackground</item>
     </style>
+    <!-- image_cropper's UCropActivity — opts this activity out of the
+         edge-to-edge enforcement Android 15+ (API 35+, this app's
+         targetSdk) applies to every app regardless of theme, which was
+         pushing its toolbar (title/confirm/close icons) up under the
+         status bar. -->
+    <style name="UCropTheme" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
+        <item name="android:statusBarColor">@android:color/black</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <!-- Without an opaque window background, whatever activity sits
+             underneath (the gallery picker used to choose the photo)
+             shows through behind the crop view and its toolbar/controls. -->
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowIsTranslucent">false</item>
+        <item name="android:windowShowWallpaper">false</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
 </resources>

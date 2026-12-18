@@ -45,6 +45,19 @@ class ChatConversation {
   /// image. Prefer [displayGender] over reading this directly.
   final String? otherUserGender;
 
+  /// Disconnect/reconnect state — null/"CONNECTED" for a normal DIRECT
+  /// chat (and always null for GROUP). Once either side disconnects,
+  /// [canSendMessage] and [canViewProfile] go false but the conversation
+  /// and its messages stay exactly where they are; reconnecting (a new
+  /// request, accepted) flips them back to true on this SAME conversation.
+  final bool? connected;
+  final String? connectionStatus;
+  final String? connectionStatusMessage;
+  final int? disconnectedByUserId;
+  final DateTime? disconnectedAt;
+  final bool canSendMessage;
+  final bool canViewProfile;
+
   ChatConversation({
     required this.id,
     required this.conversationType,
@@ -65,6 +78,13 @@ class ChatConversation {
     this.lastReaction,
     this.lastReactionPreview,
     this.otherUserGender,
+    this.connected,
+    this.connectionStatus,
+    this.connectionStatusMessage,
+    this.disconnectedByUserId,
+    this.disconnectedAt,
+    this.canSendMessage = true,
+    this.canViewProfile = true,
   });
 
   factory ChatConversation.fromJson(Map<String, dynamic> json) {
@@ -97,6 +117,19 @@ class ChatConversation {
           : null,
       lastReactionPreview: json['lastReactionPreview']?.toString(),
       otherUserGender: json['otherUserGender']?.toString(),
+      connected: json['connected'] is bool ? json['connected'] as bool : null,
+      connectionStatus: json['connectionStatus']?.toString(),
+      connectionStatusMessage: json['connectionStatusMessage']?.toString(),
+      disconnectedByUserId: json['disconnectedByUserId'] is int
+          ? json['disconnectedByUserId'] as int
+          : int.tryParse(json['disconnectedByUserId']?.toString() ?? ''),
+      disconnectedAt: parseUtcTimestamp(json['disconnectedAt']),
+      canSendMessage: json['canSendMessage'] == null
+          ? true
+          : json['canSendMessage'] == true,
+      canViewProfile: json['canViewProfile'] == null
+          ? true
+          : json['canViewProfile'] == true,
     );
   }
 
@@ -150,6 +183,14 @@ class ChatConversation {
     LastReactionInfo? lastReaction,
     String? lastReactionPreview,
     bool clearLastReaction = false,
+    bool? connected,
+    String? connectionStatus,
+    String? connectionStatusMessage,
+    bool clearConnectionStatusMessage = false,
+    int? disconnectedByUserId,
+    DateTime? disconnectedAt,
+    bool? canSendMessage,
+    bool? canViewProfile,
   }) {
     return ChatConversation(
       id: id,
@@ -190,6 +231,15 @@ class ChatConversation {
           ? null
           : (lastReactionPreview ?? this.lastReactionPreview),
       otherUserGender: otherUserGender,
+      connected: connected ?? this.connected,
+      connectionStatus: connectionStatus ?? this.connectionStatus,
+      connectionStatusMessage: clearConnectionStatusMessage
+          ? null
+          : (connectionStatusMessage ?? this.connectionStatusMessage),
+      disconnectedByUserId: disconnectedByUserId ?? this.disconnectedByUserId,
+      disconnectedAt: disconnectedAt ?? this.disconnectedAt,
+      canSendMessage: canSendMessage ?? this.canSendMessage,
+      canViewProfile: canViewProfile ?? this.canViewProfile,
     );
   }
 }

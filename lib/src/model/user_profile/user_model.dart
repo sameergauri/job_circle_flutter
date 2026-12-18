@@ -33,6 +33,9 @@ class ProfileModel {
   List<ProjectModel>? projects;
   List<AwardsAndAchievementsModel>? awardsAndAchievements;
   bool? isUserVerified;
+  int? connectionCount;
+  int? mutualConnectionCount;
+  String? coverPhotoUrl;
 
   ProfileModel({
     this.id,
@@ -69,6 +72,9 @@ class ProfileModel {
     this.projects,
     this.awardsAndAchievements,
     this.isUserVerified,
+    this.connectionCount,
+    this.mutualConnectionCount,
+    this.coverPhotoUrl,
   });
 
   factory ProfileModel.fromJson(Map<String, dynamic> json) => ProfileModel(
@@ -137,7 +143,10 @@ class ProfileModel {
               (x) => AwardsAndAchievementsModel.fromJson(x),
             ),
           ),
-          isUserVerified: json['isUserVerified'],
+    isUserVerified: json['isUserVerified'],
+    connectionCount: json['connectionCount'],
+    mutualConnectionCount: json['mutualConnectionCount'],
+    coverPhotoUrl: json['coverPhotoUrl']
   );
 
   Map<String, dynamic> toJson() => {
@@ -192,7 +201,10 @@ class ProfileModel {
     "awardsAndAchievements": awardsAndAchievements == null
         ? []
         : List<dynamic>.from(awardsAndAchievements!.map((x) => x.toJson())),
-        'isUserVerified': isUserVerified,
+    'isUserVerified': isUserVerified,
+    "connectionCount": connectionCount,
+    "mutualConnectionCount": mutualConnectionCount,
+    "coverPhotoUrl": coverPhotoUrl,
   };
 }
 
