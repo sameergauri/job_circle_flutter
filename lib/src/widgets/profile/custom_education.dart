@@ -157,10 +157,12 @@ class CustomEducationContainer extends StatelessWidget {
                     ),
                     child: Column(
                       children: [
-                        Icon(
-                          Icons.school_outlined,
-                          size: 26,
-                          color: Constants.darkBlue,
+                        CustomNetworkImage(
+                          imageUrl: CustomIconUrl.profileeducation,
+                          defaultIcon: Icons.school_outlined,
+                          color: colors.darkBlue,
+                          height: 26,
+                          width: 26,
                         ),
                         const SizedBox(height: 6),
                         customText(
@@ -276,16 +278,17 @@ class CustomEducationContainer extends StatelessWidget {
                               ? customText(
                                   monst: true,
                                   title:
-                                     /*  data.endMonth != null &&
+                                      /*  data.endMonth != null &&
                                           data.endMonth != "Unknown"
                                       ? '${MonthNameConverter.getShortMonthName(data.endMonth)} - ${data.passingYear.toString()}'
-                                      :  */data.passingYear.toString(),
+                                      :  */
+                                      data.passingYear.toString(),
                                   fontSize: 12,
                                   fontWeight: FontWeight.w500,
                                   color: colors.subTitleColor,
                                   overflow: TextOverflow.ellipsis,
                                 )
-                              :SizedBox.shrink() /* customText(
+                              : SizedBox.shrink() /* customText(
                                   monst: true,
                                   title:
                                       data.startMonth != null &&
@@ -296,7 +299,7 @@ class CustomEducationContainer extends StatelessWidget {
                                   fontWeight: FontWeight.w500,
                                   color: colors.subTitleColor,
                                   overflow: TextOverflow.ellipsis,
-                                ), */
+                                ), */,
                         ),
                       ],
                     );

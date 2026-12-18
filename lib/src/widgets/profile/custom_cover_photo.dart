@@ -132,53 +132,118 @@ class _CustomCoverPhotoContainerState extends State<CustomCoverPhotoContainer> {
     );
   }
 
+  /// Same look as the app's other action sheets (e.g. "Add Resume" on this
+  /// same page) — rounded card, title row with a close icon, and icon-box
+  /// option rows — instead of a plain default-styled [ListTile] sheet.
   void _showOptions() {
     final colors = context.appColors;
     showModalBottomSheet(
-      context: context,
-      backgroundColor: colors.bottomsheetbgColor,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      barrierColor: (colors.headingColor ?? Colors.black).withValues(
+        alpha: 0.3,
       ),
+      backgroundColor: Colors.transparent,
+      elevation: 1,
+      context: context,
       builder: (sheetContext) {
-        return SafeArea(
-          top: false,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                leading: Icon(
-                  Icons.photo_library_outlined,
-                  color: colors.headingColor,
+        return Container(
+          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 10),
+          decoration: BoxDecoration(
+            color: colors.bottomsheetbgColor,
+            borderRadius: const BorderRadius.only(
+              topLeft: Radius.circular(20),
+              topRight: Radius.circular(20),
+            ),
+          ),
+          child: SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    customText(
+                      title: 'Cover Photo',
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: colors.darkBlue,
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(sheetContext),
+                      icon: Icon(
+                        Icons.cancel_outlined,
+                        color: colors.headingColor,
+                      ),
+                    ),
+                  ],
                 ),
-                title: customText(
+                _coverOptionTile(
+                  colors,
+                  icon: Icons.photo_library_outlined,
+                  iconColor: colors.darkBlue ?? Constants.darkBlue,
                   title: 'Change Cover Photo',
-                  color: colors.headingColor,
+                  subtitle: 'Pick a new photo from your gallery',
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    _pickCropAndUpload();
+                  },
                 ),
-                onTap: () {
-                  Navigator.pop(sheetContext);
-                  _pickCropAndUpload();
-                },
-              ),
-              ListTile(
-                leading: const Icon(
-                  Icons.delete_outline,
-                  color: Colors.redAccent,
-                ),
-                title: customText(
+                _coverOptionTile(
+                  colors,
+                  icon: Icons.delete_outline,
+                  iconColor: Colors.redAccent,
                   title: 'Remove Cover Photo',
-                  color: Colors.redAccent,
+                  subtitle: 'Delete your current cover photo',
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    _confirmDelete();
+                  },
                 ),
-                onTap: () {
-                  Navigator.pop(sheetContext);
-                  _confirmDelete();
-                },
-              ),
-              const SizedBox(height: 8),
-            ],
+                const SizedBox(height: 6),
+              ],
+            ),
           ),
         );
       },
+    );
+  }
+
+  Widget _coverOptionTile(
+    AppColors colors, {
+    required IconData icon,
+    required Color iconColor,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: Colors.transparent,
+      child: ListTile(
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        leading: Container(
+          height: 40,
+          width: 40,
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Icon(icon, color: iconColor),
+        ),
+        title: customText(
+          title: title,
+          fontSize: 14,
+          fontWeight: FontWeight.w600,
+          color: colors.headingColor,
+        ),
+        subtitle: customText(
+          title: subtitle,
+          fontSize: 12,
+          fontWeight: FontWeight.w500,
+          color: colors.subTitleColor,
+        ),
+        onTap: onTap,
+      ),
     );
   }
 

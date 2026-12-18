@@ -1,6 +1,7 @@
 // ignore_for_file: must_be_immutable, unused_local_variable, unrelated_type_equality_checks, unused_element
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:job_circle/custom_icon_url.dart';
 import 'package:job_circle/src/constants/colors.dart';
 import 'package:job_circle/src/constants/custom_loading.dart';
@@ -11,7 +12,6 @@ import 'package:job_circle/src/utils/upload_file.dart';
 import 'package:job_circle/src/widgets/bottom_sheet/custom_bottom_sheet_for_resume.dart';
 import 'package:job_circle/src/widgets/custom_network_image.dart';
 import 'package:job_circle/src/widgets/profile/career_preference_view_card.dart';
-import 'package:job_circle/src/widgets/profile/custom_app_bar.dart';
 import 'package:job_circle/src/widgets/profile/custom_award_achivmnt.dart';
 import 'package:job_circle/src/widgets/profile/custom_basic_info.dart';
 import 'package:job_circle/src/widgets/profile/custom_certificate.dart';
@@ -20,6 +20,7 @@ import 'package:job_circle/src/widgets/profile/custom_experience.dart';
 import 'package:job_circle/src/widgets/profile/custom_floating_action_button.dart';
 import 'package:job_circle/src/widgets/profile/custom_language.dart';
 import 'package:job_circle/src/widgets/profile/custom_missing_info.dart';
+import 'package:job_circle/src/widgets/profile/custom_profile_sliver_header.dart';
 import 'package:job_circle/src/widgets/profile/custom_projects.dart';
 import 'package:job_circle/src/widgets/profile/custom_skill.dart';
 import 'package:job_circle/src/widgets/profile/custom_summary.dart';
@@ -36,6 +37,8 @@ class UserProfile extends StatefulWidget {
 class _UserProfileState extends State<UserProfile> {
   FileUploader fileUploader = FileUploader();
   final bool _localLoading = false;
+  final TextEditingController _searchController = TextEditingController();
+  bool _isSearching = false;
 
   @override
   void initState() {
@@ -45,6 +48,19 @@ class _UserProfileState extends State<UserProfile> {
       context.read<CareerPreferenceProvider>().fetchCareerPreference(false);
     });
   }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _toggleSearch() => setState(() => _isSearching = true);
+
+  void _closeSearch() => setState(() {
+    _isSearching = false;
+    _searchController.clear();
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -72,7 +88,19 @@ class _UserProfileState extends State<UserProfile> {
           );
         }
 
-        return Stack(
+        final screenHeight = MediaQuery.of(context).size.height;
+        final topPadding = MediaQuery.of(context).padding.top;
+        final coverHeight = (screenHeight / 6.5).clamp(110.0, 170.0);
+        const coverOverlap = 40.0;
+        final collapsedHeight = kToolbarHeight + topPadding;
+
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: const SystemUiOverlayStyle(
+            statusBarColor: Colors.transparent,
+            statusBarIconBrightness: Brightness.light,
+            statusBarBrightness: Brightness.dark,
+          ),
+          child: Stack(
           children: [
             Scaffold(
               backgroundColor: colors.bgColor,
@@ -96,14 +124,28 @@ class _UserProfileState extends State<UserProfile> {
                         );
                       },
                     ),
-              appBar: CustomAppBar(data: profileData),
               body: RefreshIndicator(
                 color: Constants.darkBlue,
                 onRefresh: () async {
                   await provider.fetchProfile();
                 },
-                child: SingleChildScrollView(
+                child: CustomScrollView(
                   physics: const BouncingScrollPhysics(),
+                  slivers: [
+                    SliverPersistentHeader(
+                      pinned: true,
+                      delegate: CustomProfileSliverHeaderDelegate(
+                        profileProvider: provider,
+                        expandedHeight: coverHeight + coverOverlap,
+                        collapsedHeight: collapsedHeight,
+                        topPadding: topPadding,
+                        isSearching: _isSearching,
+                        searchController: _searchController,
+                        onToggleSearch: _toggleSearch,
+                        onCloseSearch: _closeSearch,
+                      ),
+                    ),
+                    SliverToBoxAdapter(
                   child: Padding(
                     padding: const EdgeInsets.only(top: 10),
                     child: Column(
@@ -149,22 +191,14 @@ class _UserProfileState extends State<UserProfile> {
                             ),
                           ),
                         CustomExperienceContainer(profileProvider: provider),
-                        if (profileData.educationDetails != null &&
-                            profileData.educationDetails != "" &&
-                            profileData.educationDetails != [] &&
-                            profileData.educationDetails!.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 10),
-                            child: Divider(
-                              color: colors.bottomsheerCard1Color,
-                              thickness: 6,
-                            ),
+                        Padding(
+                          padding: const EdgeInsets.only(top: 10),
+                          child: Divider(
+                            color: colors.bottomsheerCard1Color,
+                            thickness: 6,
                           ),
-                        if (profileData.educationDetails != null &&
-                            profileData.educationDetails != "" &&
-                            profileData.educationDetails != [] &&
-                            profileData.educationDetails!.isNotEmpty)
-                          CustomEducationContainer(provider: provider),
+                        ),
+                        CustomEducationContainer(provider: provider),
                         if (profileData.certifications != null &&
                             profileData.certifications != "" &&
                             profileData.certifications != [] &&
@@ -285,10 +319,13 @@ class _UserProfileState extends State<UserProfile> {
                     ),
                   ),
                 ),
+                  ],
+                ),
               ),
             ),
             if (provider.isUpdating || _localLoading) CustomLoadingIndicator(),
           ],
+          ),
         );
       },
     );

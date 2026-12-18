@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:job_circle/custom_icon_url.dart';
 import 'package:job_circle/global.dart';
 import 'package:job_circle/src/constants/colors.dart';
 import 'package:job_circle/src/model/user_profile/user_model.dart';
 import 'package:job_circle/src/screen/integrated_chat/chatprofile/chat_profile_sections.dart';
+import 'package:job_circle/src/services/navigation/navigation_services.dart';
 import 'package:job_circle/src/services/user_services/user_services.dart';
 import 'package:job_circle/src/widgets/text/custom_text.dart';
 
@@ -273,75 +275,63 @@ class _ConnectionProfileScreenState extends State<ConnectionProfileScreen> {
         ? Colors.black87
         : Colors.white;
 
-    return Scaffold(
-      backgroundColor: colors.bgColor,
-      body: LayoutBuilder(
-        builder: (context, constraints) {
-          final width = constraints.maxWidth > 0
-              ? constraints.maxWidth
-              : MediaQuery.sizeOf(context).width;
-          final scale = _responsiveScale(context, width);
-          final avatarSize = _responsiveAvatarSize(width);
-          final bannerHeight = _responsiveBannerHeight(avatarSize);
-          final overlap = avatarSize * 0.45;
-          final horizontalPad = (width * 0.06).clamp(16.0, 32.0);
-          final locationLine = _locationLine(colors, scale);
-          final verifiedColor = colors.darkBlue ?? const Color(0xFF1877F2);
-          final name = _fetchedProfile == null
-              ? ''
-              : '${_fetchedProfile!.firstName ?? ''} ${_fetchedProfile!.lastName ?? ''}'
-                    .trim();
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.light,
+        statusBarBrightness: Brightness.dark,
+      ),
+      child: Scaffold(
+        backgroundColor: colors.bgColor,
+        body: LayoutBuilder(
+          builder: (context, constraints) {
+            final width = constraints.maxWidth > 0
+                ? constraints.maxWidth
+                : MediaQuery.sizeOf(context).width;
+            final scale = _responsiveScale(context, width);
+            final avatarSize = _responsiveAvatarSize(width);
+            final bannerHeight = _responsiveBannerHeight(avatarSize);
+            final overlap = avatarSize * 0.45;
+            final horizontalPad = (width * 0.06).clamp(16.0, 32.0);
+            final locationLine = _locationLine(colors, scale);
+            final verifiedColor = colors.darkBlue ?? const Color(0xFF1877F2);
+            final name = _fetchedProfile == null
+                ? ''
+                : '${_fetchedProfile!.firstName ?? ''} ${_fetchedProfile!.lastName ?? ''}'
+                      .trim();
+            final topPadding = MediaQuery.of(context).padding.top;
+            final collapsedHeight = kToolbarHeight + topPadding;
+            final expandedHeight = bannerHeight + overlap;
 
-          return CustomScrollView(
-            slivers: [
-              SliverAppBar(
-                backgroundColor: headerSurfaceColor,
-                surfaceTintColor: Colors.transparent,
-                elevation: 0,
-                iconTheme: IconThemeData(color: headerTextColor),
-                pinned: true,
-                title: customText(
-                  title: 'Job Circle',
-                  fontSize: 16 * scale,
-                  fontWeight: FontWeight.bold,
-                  color: headerTextColor,
-                  maxlines: 1,
-                  overflow: TextOverflow.ellipsis,
+            return CustomScrollView(
+              physics: const BouncingScrollPhysics(),
+              slivers: [
+                SliverPersistentHeader(
+                  pinned: true,
+                  delegate: _ConnectionCoverHeaderDelegate(
+                    expandedHeight: expandedHeight,
+                    collapsedHeight: collapsedHeight,
+                    topPadding: topPadding,
+                    coverHeight: bannerHeight,
+                    overlap: overlap,
+                    avatarSize: avatarSize,
+                    coverBanner: _coverBanner(bannerHeight, headerSurfaceColor),
+                    avatarBuilder: (size) => _avatar(size, colors),
+                    name: name,
+                    subtitle: subHeadlineText,
+                    colors: colors,
+                    headerSurfaceColor: headerSurfaceColor,
+                    headerTextColor: headerTextColor,
+                  ),
                 ),
-              ),
-              SliverToBoxAdapter(
-                child: SafeArea(
-                  top: false,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      SizedBox(
-                        width: double.infinity,
-                        height: bannerHeight + overlap,
-                        child: Stack(
-                          clipBehavior: Clip.none,
-                          children: [
-                            _coverBanner(bannerHeight, headerSurfaceColor),
-                            Positioned(
-                              top: bannerHeight - overlap,
-                              left: 0,
-                              right: 0,
-                              child: Center(
-                                child: Container(
-                                  padding: const EdgeInsets.all(3),
-                                  decoration: BoxDecoration(
-                                    color: colors.bgColor,
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: _avatar(avatarSize, colors),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      SizedBox(height: 6 * scale),
-                      if (_fetchedProfile == null && _isLoadingProfile)
+                SliverToBoxAdapter(
+                  child: SafeArea(
+                    top: false,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        SizedBox(height: 6 * scale),
+                        if (_fetchedProfile == null && _isLoadingProfile)
                         const Padding(
                           padding: EdgeInsets.symmetric(vertical: 12),
                           child: CircularProgressIndicator(),
@@ -455,7 +445,8 @@ class _ConnectionProfileScreenState extends State<ConnectionProfileScreen> {
               ),
             ],
           );
-        },
+          },
+        ),
       ),
     );
   }
@@ -532,5 +523,203 @@ class _ConnectionProfileScreenState extends State<ConnectionProfileScreen> {
       sections.add(ChatProfileLanguageSection(languages: data.languagesKnown!));
     }
     return sections;
+  }
+}
+
+/// Collapsing cover-photo header for [ConnectionProfileScreen] — same
+/// fade/collapse behavior as the signed-in user's own profile header
+/// ([CustomProfileSliverHeaderDelegate]), minus the search bar and
+/// settings button (not present on this screen) and with zero avatar
+/// edit/upload affordance (this is a read-only view of someone else's
+/// profile).
+class _ConnectionCoverHeaderDelegate extends SliverPersistentHeaderDelegate {
+  final double expandedHeight;
+  final double collapsedHeight;
+  final double topPadding;
+  final double coverHeight;
+  final double overlap;
+  final double avatarSize;
+  final Widget coverBanner;
+  final Widget Function(double size) avatarBuilder;
+  final String name;
+  final String subtitle;
+  final AppColors colors;
+  final Color headerSurfaceColor;
+  final Color headerTextColor;
+
+  _ConnectionCoverHeaderDelegate({
+    required this.expandedHeight,
+    required this.collapsedHeight,
+    required this.topPadding,
+    required this.coverHeight,
+    required this.overlap,
+    required this.avatarSize,
+    required this.coverBanner,
+    required this.avatarBuilder,
+    required this.name,
+    required this.subtitle,
+    required this.colors,
+    required this.headerSurfaceColor,
+    required this.headerTextColor,
+  });
+
+  @override
+  double get maxExtent => expandedHeight;
+
+  @override
+  double get minExtent => collapsedHeight;
+
+  @override
+  Widget build(
+    BuildContext context,
+    double shrinkOffset,
+    bool overlapsContent,
+  ) {
+    final collapseRange = (maxExtent - minExtent).clamp(1.0, double.infinity);
+    final t = (shrinkOffset / collapseRange).clamp(0.0, 1.0);
+    final iconColor = Color.lerp(Colors.white, headerTextColor, t) ?? Colors.white;
+    final collapsedTextColor =
+        Color.lerp(Colors.white, headerTextColor, t) ?? Colors.white;
+    final collapsedSubtitleColor =
+        Color.lerp(
+          Colors.white70,
+          headerTextColor.withValues(alpha: 0.75),
+          t,
+        ) ??
+        Colors.white70;
+
+    return SizedBox(
+      height: maxExtent,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          // ---- Expanded: cover photo + centered overlapping avatar ----
+          // Fades out completely on scroll instead of staying visually
+          // stuck behind the pinned top bar (the Sliver only clips this
+          // box from the bottom as it shrinks).
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: Opacity(opacity: 1 - t, child: coverBanner),
+          ),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: coverHeight,
+            child: Opacity(
+              opacity: 1 - t,
+              child: IgnorePointer(
+                child: Container(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Colors.black.withValues(alpha: 0.38),
+                        Colors.transparent,
+                      ],
+                      stops: const [0.0, 0.6],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            top: coverHeight - overlap,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: Opacity(
+                opacity: 1 - t,
+                child: Container(
+                  padding: const EdgeInsets.all(3),
+                  decoration: BoxDecoration(
+                    color: colors.bgColor,
+                    shape: BoxShape.circle,
+                  ),
+                  child: avatarBuilder(avatarSize),
+                ),
+              ),
+            ),
+          ),
+          // ---- Pinned top bar: Back only, with the collapsed mini
+          // avatar/name/subtitle fading in as the cover photo scrolls
+          // away. No search/settings — this screen never had them. ----
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: minExtent,
+            child: Container(
+              padding: EdgeInsets.only(top: topPadding),
+              color: Color.lerp(Colors.transparent, headerSurfaceColor, t),
+              child: Row(
+                children: [
+                  IconButton(
+                    icon: Icon(Icons.arrow_back, color: iconColor),
+                    onPressed: () => NavigationService.pop(),
+                  ),
+                  Expanded(
+                    child: ClipRect(
+                      child: Opacity(
+                        opacity: t,
+                        child: t < 0.2
+                            ? const SizedBox.shrink()
+                            : Row(
+                                children: [
+                                  SizedBox(
+                                    width: 32,
+                                    height: 32,
+                                    child: avatarBuilder(32),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        customText(
+                                          title: name,
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w700,
+                                          color: collapsedTextColor,
+                                          maxlines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        if (subtitle.isNotEmpty)
+                                          customText(
+                                            title: subtitle,
+                                            fontSize: 11,
+                                            color: collapsedSubtitleColor,
+                                            maxlines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  bool shouldRebuild(covariant _ConnectionCoverHeaderDelegate oldDelegate) {
+    return oldDelegate.name != name ||
+        oldDelegate.subtitle != subtitle ||
+        oldDelegate.expandedHeight != expandedHeight ||
+        oldDelegate.collapsedHeight != collapsedHeight;
   }
 }

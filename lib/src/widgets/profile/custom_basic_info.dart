@@ -2,20 +2,21 @@
 
 import 'package:flutter/material.dart';
 import 'package:job_circle/custom_icon_url.dart';
-import 'package:job_circle/global.dart';
 import 'package:job_circle/src/constants/colors.dart';
-import 'package:job_circle/src/provider/job_provider/job_page_provider.dart';
 import 'package:job_circle/src/provider/user_profile/user_profile_provider.dart';
 import 'package:job_circle/src/screen/integrated_chat/connections_overview_screen.dart';
 import 'package:job_circle/src/services/navigation/navigation_services.dart';
-import 'package:job_circle/src/utils/upload_file.dart';
 import 'package:job_circle/src/utils/utils.dart';
 import 'package:job_circle/src/widgets/custom_network_image.dart';
-import 'package:job_circle/src/widgets/profile/custom_cover_photo.dart';
 import 'package:job_circle/src/widgets/profile/profile_edit.dart/profile_basic_info_edit.dart';
 import 'package:job_circle/src/widgets/text/custom_text.dart';
-import 'package:provider/provider.dart';
 
+/// Name / subheadline / location / connection count / edit icon — the part
+/// of the profile header that stays in the normal scrolling body. The cover
+/// photo + avatar used to live right above this in the same widget; they
+/// now live in [CustomProfileSliverHeaderDelegate] (a collapsing sliver
+/// header above the scroll view) instead, so they can go edge-to-edge and
+/// collapse with scrolling. Nothing here changed otherwise.
 class CustomBasicInfoContainer extends StatelessWidget {
   final ProfileProvider profileProvider;
 
@@ -25,9 +26,6 @@ class CustomBasicInfoContainer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.appColors;
-    var height = MediaQuery.of(context).size.height;
-    var width = MediaQuery.of(context).size.width;
-
     final profile = profileProvider.profile;
 
     String subHeadlineText = "";
@@ -47,172 +45,13 @@ class CustomBasicInfoContainer extends StatelessWidget {
       }
     }
 
-    final jobProvider = Provider.of<JobProvider>(context, listen: false);
-    final coverHeight = (height / 6.5).clamp(110.0, 170.0);
-    const coverOverlap = 40.0;
     return Container(
       decoration: BoxDecoration(color: colors.bgColor),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          /// ---------------- Cover Photo + Profile Pic Section ----------------
-          SizedBox(
-            width: double.infinity,
-            height: coverHeight + coverOverlap,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                CustomCoverPhotoContainer(
-                  profileProvider: profileProvider,
-                  height: coverHeight,
-                ),
-                Positioned(
-                  top: coverHeight - coverOverlap,
-                  left: 0,
-                  right: 0,
-                  child: Center(
-                    child: Stack(
-                      children: [
-                        InkWell(
-                          onTap:
-                              profileProvider.profile!.profilePic != null &&
-                                  profileProvider.profile!.profilePic != " " &&
-                                  profileProvider.profile!.profilePic != 'null'
-                              ? () {
-                                  showDialog(
-                                    context: context,
-                                    builder: (context) {
-                                      return AlertDialog(
-                                        backgroundColor: Colors.transparent,
-                                        elevation: 0,
-                                        content: Column(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            CircleAvatar(
-                                              backgroundColor:
-                                                  Constants.themeBgColor,
-                                              radius: height / 6,
-                                              backgroundImage:
-                                                  profileProvider
-                                                              .profile!
-                                                              .profilePic !=
-                                                          null &&
-                                                      profileProvider
-                                                              .profile!
-                                                              .profilePic !=
-                                                          " " &&
-                                                      profileProvider
-                                                              .profile!
-                                                              .profilePic !=
-                                                          'null'
-                                                  ? Image.network(
-                                                      "${GlobalConstants.Image_url}${profileProvider.profile!.profilePic}",
-                                                      fit: BoxFit.fill,
-                                                    ).image
-                                                  : Image.asset(
-                                                      profileProvider
-                                                                  .profile!
-                                                                  .gender !=
-                                                              "Male"
-                                                          ? CustomAssetUrl
-                                                                .femalicon
-                                                          : CustomAssetUrl
-                                                                .maleicon,
-                                                      fit: BoxFit.fill,
-                                                    ).image,
-                                            ),
-                                            CircleAvatar(
-                                              backgroundColor: Colors.white,
-                                              child: IconButton(
-                                                onPressed: () async {
-                                                  NavigationService.pop();
-                                                  await profileProvider
-                                                      .deleteProfilePic(
-                                                        profileProvider
-                                                            .profile!,
-                                                      );
-                                                  jobProvider.fetchJobs(
-                                                    applyCityFilter: true,
-                                                  );
-                                                },
-                                                icon: CustomNetworkImage(
-                                                  imageUrl:
-                                                      CustomIconUrl.deleteicon,
-                                                  defaultIcon:
-                                                      Icons.cast_for_education,
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      );
-                                    },
-                                  );
-                                }
-                              : () {},
-                          child: CircleAvatar(
-                            backgroundColor: Constants.borderColor,
-                            radius: 45,
-                            backgroundImage:
-                                profileProvider.profile!.profilePic != null &&
-                                    profileProvider.profile!.profilePic !=
-                                        " " &&
-                                    profileProvider.profile!.profilePic !=
-                                        "null"
-                                ? NetworkImage(
-                                    "${GlobalConstants.Image_url}${profileProvider.profile!.profilePic}",
-                                  )
-                                : profileProvider.profile!.gender == "Male"
-                                ? AssetImage(CustomAssetUrl.maleicon)
-                                : profileProvider.profile!.gender == "Female"
-                                ? AssetImage(CustomAssetUrl.femalicon)
-                                : NetworkImage(CustomIconUrl.usericon),
-                          ),
-                        ),
+          const SizedBox(height: 10),
 
-                        /// Add Icon for profile upload
-                        Positioned(
-                          right: width / 160,
-                          bottom: height / 85,
-                          child: InkWell(
-                            onTap: () async {
-                              FileUploader fileUploader = FileUploader();
-                              var data1 = await fileUploader.uploadFile(
-                                context,
-                                ['jpeg', 'jpg', "png"],
-                                "profile_pic",
-                              );
-                              if (data1 != null) {
-                                await profileProvider.updateProfilePic(
-                                  profileProvider.profile!,
-                                  data1,
-                                );
-                                jobProvider.fetchJobs(applyCityFilter: true);
-                              }
-                            },
-                            child: CircleAvatar(
-                              radius: 9,
-                              backgroundColor: Colors.white,
-                              child: CircleAvatar(
-                                backgroundColor: Colors.white,
-                                radius: 8,
-                                child: Icon(
-                                  Icons.add_circle_outlined,
-                                  size: 15,
-                                  color: Constants.themeBgColor,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          SizedBox(height: 10),
           /// ---------------- Profile Info Section ----------------
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
