@@ -4,25 +4,23 @@ import 'package:flutter/material.dart';
 import 'package:job_circle/custom_icon_url.dart';
 import 'package:job_circle/global.dart';
 import 'package:job_circle/src/constants/colors.dart';
-import 'package:job_circle/src/constants/enum.dart';
-import 'package:job_circle/src/model/integrated_chat/chat_request_model.dart';
-import 'package:job_circle/src/model/integrated_chat/synced_contact_model.dart';
+import 'package:job_circle/src/model/integrated_chat/chat_connections_overview_model.dart';
 import 'package:job_circle/src/provider/integrated_chat/integrated_chat_provider.dart';
 import 'package:job_circle/src/provider/user_profile/user_profile_provider.dart';
 import 'package:job_circle/src/screen/integrated_chat/connection_profile_screen.dart';
 import 'package:job_circle/src/screen/integrated_chat/integrated_chat_detail_screen.dart';
-import 'package:job_circle/src/utils/shared_preference/shared_preference.dart';
 import 'package:job_circle/src/widgets/text/custom_text.dart';
 import 'package:provider/provider.dart';
 
 /// Opened from the user's own profile page's "X Connection" line — three
-/// tabs over the SAME underlying data [ChatRequestsScreen] and the New Chat
-/// screen already use (My Circle / incoming / outgoing requests), just
-/// reframed as "everyone connected with me" plus both pending-request
-/// directions, with every row tappable straight into [ConnectionProfileScreen].
-/// Kept entirely separate from [ChatRequestsScreen] (used elsewhere for the
-/// bell-icon/"Invitation Manager" flow) so that screen's own title, 2-tab
-/// layout and entry points stay completely untouched.
+/// tabs ("Connection" / "Recieved Request" / "Sent Request") all sourced
+/// from the single unified `GET /api/v1/chat/connections/overview` endpoint
+/// (via [IntegratedChatProvider.fetchConnectionsOverview]), so none of them
+/// need the device-contacts/phonebook permission at all. Every row is
+/// tappable straight into [ConnectionProfileScreen]. Kept entirely separate
+/// from [ChatRequestsScreen] (used elsewhere for the bell-icon/"Invitation
+/// Manager" flow) so that screen's own title and entry points stay
+/// completely untouched, even though both now read the same provider state.
 class ConnectionsOverviewScreen extends StatefulWidget {
   /// 0 = Connection (default), 1 = Recieved Req, 2 = Sent Req.
   final int initialTabIndex;
@@ -38,12 +36,8 @@ class _ConnectionsOverviewScreenState extends State<ConnectionsOverviewScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabController;
   final Set<int> _busyRequestIds = {};
-  final Set<String> _busyPhones = {};
   final Set<int> _busyUserIds = {};
   Timer? _refreshTimer;
-
-  int? get _currentUserId =>
-      SharedPrefsHelper.getInt(ESharedPreferences.user_id);
 
   @override
   void initState() {
@@ -54,15 +48,13 @@ class _ConnectionsOverviewScreenState extends State<ConnectionsOverviewScreen>
       initialIndex: widget.initialTabIndex.clamp(0, 2),
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final provider = context.read<IntegratedChatProvider>();
-      provider.loadContactsSmooth();
-      provider.loadIncomingRequests();
+      context.read<IntegratedChatProvider>().fetchConnectionsOverview();
     });
-    // Backup for the live socket push — catches up a missed CHAT_REQUEST
-    // notification within 15s instead of needing a manual pull-to-refresh.
+    // Backup for the live socket push (CONNECTIONS_CHANGED) — catches up a
+    // missed event within 15s instead of needing a manual pull-to-refresh.
     _refreshTimer = Timer.periodic(const Duration(seconds: 15), (_) {
       if (!mounted) return;
-      context.read<IntegratedChatProvider>().loadIncomingRequests();
+      context.read<IntegratedChatProvider>().fetchConnectionsOverview();
     });
   }
 
@@ -149,54 +141,17 @@ class _ConnectionsOverviewScreenState extends State<ConnectionsOverviewScreen>
     );
   }
 
-  Widget? _bioLine({
-    required String? profileHeadline,
-    required LatestExperience? latestExperience,
-    required LatestEducation? latestEducation,
-    required AppColors colors,
-  }) {
-    final headline = profileHeadline?.trim();
-    if (headline != null && headline.isNotEmpty) {
-      return customText(
-        title: headline,
-        fontSize: 12,
-        color: colors.headingColor,
-        maxlines: 2,
-        overflow: TextOverflow.ellipsis,
-      );
-    }
-
-    final role = latestExperience?.role?.trim() ?? '';
-    final company = latestExperience?.companyName?.trim() ?? '';
-    if (role.isNotEmpty || company.isNotEmpty) {
-      final text = [role, company].where((s) => s.isNotEmpty).join(' || ');
-      return customText(
-        title: text,
-        fontSize: 12,
-        color: colors.headingColor,
-        maxlines: 2,
-        overflow: TextOverflow.ellipsis,
-      );
-    }
-
-    final degree = latestEducation?.degreeSpc?.trim() ?? '';
-    final university = latestEducation?.university?.trim() ?? '';
-    if (degree.isNotEmpty || university.isNotEmpty) {
-      final text = degree.isNotEmpty && university.isNotEmpty
-          ? '$degree from $university'
-          : (degree.isNotEmpty ? degree : university);
-      return customText(
-        title: text,
-        fontSize: 12,
-        color: colors.headingColor,
-        maxlines: 2,
-        overflow: TextOverflow.ellipsis,
-      );
-    }
-    return null;
+  Widget? _bioLine(ChatCircleUser user, AppColors colors) {
+    final text = user.bioLine;
+    if (text == null || text.isEmpty) return null;
+    return customText(
+      title: text,
+      fontSize: 12,
+      color: colors.headingColor,
+      maxlines: 2,
+      overflow: TextOverflow.ellipsis,
+    );
   }
-
-  // ---- Connection tab ----
 
   void _openProfile({required int? userId, Widget? actionButton}) {
     if (userId == null) return;
@@ -205,39 +160,43 @@ class _ConnectionsOverviewScreenState extends State<ConnectionsOverviewScreen>
       MaterialPageRoute(
         builder: (_) => ConnectionProfileScreen(
           userId: userId,
-          anotherUserId: _currentUserId,
+          anotherUserId: context.read<IntegratedChatProvider>().currentUserId,
           actionButton: actionButton,
         ),
       ),
     );
   }
 
-  void _openChat(SyncedContact contact) {
-    if (contact.userId == null || contact.conversationId == null) return;
+  // ---- Connection tab ----
+
+  void _openChat(ChatCircleUser user) {
+    final otherUserId = user.otherUserId;
+    final conversationId = user.conversationId;
+    if (otherUserId == null || conversationId == null) return;
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => IntegratedChatDetailScreen(
-          conversationId: contact.conversationId!,
-          title: contact.label,
-          avatarUrl: contact.profileImageUrl,
-          gender: contact.gender,
-          receiverId: contact.userId!,
+          conversationId: conversationId,
+          title: user.fullName,
+          avatarUrl: user.profileImageUrl,
+          gender: user.gender,
+          receiverId: otherUserId,
         ),
       ),
     );
   }
 
-  Widget _chatButton(SyncedContact contact, AppColors colors) {
+  Widget _chatButton(ChatCircleUser user, AppColors colors) {
     return IconButton(
       tooltip: 'Chat',
       icon: Image.asset(CustomAssetUrl.wschat, height: 22, width: 22),
-      onPressed: () => _openChat(contact),
+      onPressed: () => _openChat(user),
     );
   }
 
-  Future<void> _confirmDisconnect(SyncedContact contact) async {
-    final userId = contact.userId;
+  Future<void> _confirmDisconnect(ChatCircleUser user) async {
+    final userId = user.otherUserId;
     if (userId == null || _busyUserIds.contains(userId)) return;
     final colors = context.appColors;
     final confirmed = await showDialog<bool>(
@@ -245,7 +204,7 @@ class _ConnectionsOverviewScreenState extends State<ConnectionsOverviewScreen>
       builder: (dialogContext) => AlertDialog(
         backgroundColor: colors.bottomsheetbgColor,
         title: customText(
-          title: 'Disconnect from ${contact.label}?',
+          title: 'Disconnect from ${user.fullName}?',
           color: colors.headingColor,
         ),
         content: customText(
@@ -272,8 +231,10 @@ class _ConnectionsOverviewScreenState extends State<ConnectionsOverviewScreen>
     if (confirmed != true || !mounted) return;
 
     setState(() => _busyUserIds.add(userId));
+    final provider = context.read<IntegratedChatProvider>();
     try {
-      await context.read<IntegratedChatProvider>().disconnectUser(userId);
+      await provider.disconnectUser(userId);
+      unawaited(provider.fetchConnectionsOverview());
       // The disconnect endpoint returns fresh connection counts, but those
       // are shown on the user's own profile page (a separate provider) —
       // refresh it now so that count is correct next time it's visible,
@@ -299,7 +260,7 @@ class _ConnectionsOverviewScreenState extends State<ConnectionsOverviewScreen>
   /// Row-level 3-dot menu — Chat jumps straight into the conversation same
   /// as [_chatButton]; Disconnect asks for confirmation, then calls
   /// [IntegratedChatProvider.disconnectUser].
-  Widget _connectionMenuButton(SyncedContact contact, AppColors colors) {
+  Widget _connectionMenuButton(ChatCircleUser user, AppColors colors) {
     return PopupMenuButton<String>(
       tooltip: 'More options',
       icon: Icon(Icons.more_vert, color: colors.subTitleColor),
@@ -308,9 +269,9 @@ class _ConnectionsOverviewScreenState extends State<ConnectionsOverviewScreen>
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       onSelected: (value) {
         if (value == 'chat') {
-          _openChat(contact);
+          _openChat(user);
         } else if (value == 'disconnect') {
-          _confirmDisconnect(contact);
+          _confirmDisconnect(user);
         }
       },
       itemBuilder: (_) => [
@@ -326,65 +287,75 @@ class _ConnectionsOverviewScreenState extends State<ConnectionsOverviewScreen>
     );
   }
 
+  /// Sourced from [IntegratedChatProvider.overviewConnections] — the
+  /// unified connections-overview endpoint (REST only), not the
+  /// device-contacts sync, so this tab never needs the phonebook
+  /// permission to show it.
   Widget _buildConnectionList(
     IntegratedChatProvider provider,
     AppColors colors,
   ) {
-    if (provider.isLoadingContacts && provider.circleContacts.isEmpty) {
+    if (provider.isLoadingOverview && provider.overviewConnections.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
-    final connections = provider.circleContacts;
+    final connections = provider.overviewConnections;
     if (connections.isEmpty) {
       return Center(
         child: customText(
-          title: 'No connections yet',
+          title: provider.overviewError ?? 'No connections yet',
           color: colors.subTitleColor,
+          textAlign: TextAlign.center,
         ),
       );
     }
     return RefreshIndicator(
-      onRefresh: provider.refreshContacts,
+      onRefresh: provider.fetchConnectionsOverview,
       child: ListView.separated(
         padding: const EdgeInsets.symmetric(vertical: 8),
         itemCount: connections.length,
-        separatorBuilder: (_, _) => const Divider(height: 1),
+        separatorBuilder: (_, _) => const SizedBox.shrink(),
         itemBuilder: (context, index) {
-          final contact = connections[index];
-          return ListTile(
-            onTap: () => _openProfile(
-              userId: contact.userId,
-              actionButton: _chatButton(contact, colors),
+          final user = connections[index];
+          final otherUserId = user.otherUserId;
+          final bioLine = _bioLine(user, colors);
+          return Padding(
+            padding: EdgeInsets.only(
+              left: 20,
+              bottom: bioLine == null ? 10 : 0,
             ),
-            leading: CircleAvatar(
-              radius: 24,
-              backgroundColor: colors.darkBlue?.withValues(alpha: 0.15),
-              child: _avatarContent(
-                profileImageUrl: contact.profileImageUrl,
-                gender: contact.gender,
-                label: contact.label,
-                colors: colors,
-                size: 48,
+            child: ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              onTap: () => _openProfile(
+                userId: otherUserId,
+                actionButton: _chatButton(user, colors),
               ),
+              leading: CircleAvatar(
+                radius: 24,
+                backgroundColor: colors.darkBlue?.withValues(alpha: 0.15),
+                child: _avatarContent(
+                  profileImageUrl: user.profileImageUrl,
+                  gender: user.gender,
+                  label: user.fullName,
+                  colors: colors,
+                  size: 48,
+                ),
+              ),
+              title: customText(
+                title: user.fullName,
+                fontWeight: FontWeight.w600,
+                color: colors.headingColor,
+              ),
+              subtitle: _bioLine(user, colors),
+              trailing:
+                  otherUserId != null && _busyUserIds.contains(otherUserId)
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : _connectionMenuButton(user, colors),
             ),
-            title: customText(
-              title: contact.label,
-              fontWeight: FontWeight.w600,
-              color: colors.headingColor,
-            ),
-            subtitle: _bioLine(
-              profileHeadline: contact.profileHeadline,
-              latestExperience: contact.latestExperience,
-              latestEducation: contact.latestEducation,
-              colors: colors,
-            ),
-            trailing:
-                contact.userId != null && _busyUserIds.contains(contact.userId)
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : _connectionMenuButton(contact, colors),
           );
         },
       ),
@@ -401,18 +372,14 @@ class _ConnectionsOverviewScreenState extends State<ConnectionsOverviewScreen>
     return '${diff.inDays}d ago';
   }
 
-  Future<void> _respond(
-    IncomingChatRequest request, {
-    required bool accept,
-  }) async {
-    if (_busyRequestIds.contains(request.requestId)) return;
-    setState(() => _busyRequestIds.add(request.requestId));
+  Future<void> _respond(ChatCircleUser user, {required bool accept}) async {
+    final requestId = user.requestId;
+    if (requestId == null || _busyRequestIds.contains(requestId)) return;
+    setState(() => _busyRequestIds.add(requestId));
     final provider = context.read<IntegratedChatProvider>();
     try {
-      await provider.respondToRequest(
-        requestId: request.requestId,
-        accept: accept,
-      );
+      await provider.respondToRequest(requestId: requestId, accept: accept);
+      unawaited(provider.fetchConnectionsOverview());
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -423,23 +390,22 @@ class _ConnectionsOverviewScreenState extends State<ConnectionsOverviewScreen>
         ),
       );
     } finally {
-      if (mounted) setState(() => _busyRequestIds.remove(request.requestId));
+      if (mounted) setState(() => _busyRequestIds.remove(requestId));
     }
   }
 
   Future<void> _respondFromProfile(
     BuildContext profileContext,
-    IncomingChatRequest request, {
+    ChatCircleUser user, {
     required bool accept,
   }) async {
-    if (_busyRequestIds.contains(request.requestId)) return;
-    setState(() => _busyRequestIds.add(request.requestId));
+    final requestId = user.requestId;
+    if (requestId == null || _busyRequestIds.contains(requestId)) return;
+    setState(() => _busyRequestIds.add(requestId));
     final provider = context.read<IntegratedChatProvider>();
     try {
-      await provider.respondToRequest(
-        requestId: request.requestId,
-        accept: accept,
-      );
+      await provider.respondToRequest(requestId: requestId, accept: accept);
+      unawaited(provider.fetchConnectionsOverview());
       if (profileContext.mounted) Navigator.of(profileContext).pop();
     } catch (e) {
       if (profileContext.mounted) {
@@ -452,21 +418,20 @@ class _ConnectionsOverviewScreenState extends State<ConnectionsOverviewScreen>
         );
       }
     } finally {
-      if (mounted) setState(() => _busyRequestIds.remove(request.requestId));
+      if (mounted) setState(() => _busyRequestIds.remove(requestId));
     }
   }
 
   Widget _acceptRejectButton(
     BuildContext profileContext,
-    IncomingChatRequest request,
+    ChatCircleUser user,
     AppColors colors,
   ) {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         InkWell(
-          onTap: () =>
-              _respondFromProfile(profileContext, request, accept: true),
+          onTap: () => _respondFromProfile(profileContext, user, accept: true),
           child: Container(
             padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 20),
             decoration: BoxDecoration(
@@ -483,8 +448,7 @@ class _ConnectionsOverviewScreenState extends State<ConnectionsOverviewScreen>
         ),
         const SizedBox(width: 10),
         InkWell(
-          onTap: () =>
-              _respondFromProfile(profileContext, request, accept: false),
+          onTap: () => _respondFromProfile(profileContext, user, accept: false),
           child: Container(
             padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 20),
             decoration: BoxDecoration(
@@ -504,33 +468,32 @@ class _ConnectionsOverviewScreenState extends State<ConnectionsOverviewScreen>
   }
 
   Widget _buildReceivedList(IntegratedChatProvider provider, AppColors colors) {
-    if (provider.isLoadingIncomingRequests &&
-        provider.incomingRequests.isEmpty) {
+    if (provider.isLoadingOverview &&
+        provider.overviewReceivedRequests.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
-    if (provider.incomingRequests.isEmpty) {
+    final requests = provider.overviewReceivedRequests;
+    if (requests.isEmpty) {
       return Center(
         child: customText(
-          title: 'No pending requests',
+          title: provider.overviewError ?? 'No pending requests',
           color: colors.subTitleColor,
+          textAlign: TextAlign.center,
         ),
       );
     }
     return RefreshIndicator(
-      onRefresh: provider.loadIncomingRequests,
+      onRefresh: provider.fetchConnectionsOverview,
       child: ListView.separated(
         padding: const EdgeInsets.symmetric(vertical: 8),
-        itemCount: provider.incomingRequests.length,
+        itemCount: requests.length,
         separatorBuilder: (_, _) => const Divider(height: 1),
         itemBuilder: (context, index) {
-          final request = provider.incomingRequests[index];
-          final busy = _busyRequestIds.contains(request.requestId);
-          final bioLine = _bioLine(
-            profileHeadline: request.profileHeadline,
-            latestExperience: request.latestExperience,
-            latestEducation: request.latestEducation,
-            colors: colors,
-          );
+          final user = requests[index];
+          final busy =
+              user.requestId != null &&
+              _busyRequestIds.contains(user.requestId);
+          final bioLine = _bioLine(user, colors);
           return Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             child: Column(
@@ -538,10 +501,10 @@ class _ConnectionsOverviewScreenState extends State<ConnectionsOverviewScreen>
               children: [
                 InkWell(
                   onTap: () => _openProfile(
-                    userId: request.senderId,
+                    userId: user.otherUserId,
                     actionButton: Builder(
                       builder: (profileContext) =>
-                          _acceptRejectButton(profileContext, request, colors),
+                          _acceptRejectButton(profileContext, user, colors),
                     ),
                   ),
                   child: Row(
@@ -553,9 +516,9 @@ class _ConnectionsOverviewScreenState extends State<ConnectionsOverviewScreen>
                           alpha: 0.15,
                         ),
                         child: _avatarContent(
-                          profileImageUrl: request.senderProfileImageUrl,
-                          gender: request.gender,
-                          label: request.senderName,
+                          profileImageUrl: user.profileImageUrl,
+                          gender: user.gender,
+                          label: user.fullName,
                           colors: colors,
                           size: 48,
                         ),
@@ -570,18 +533,19 @@ class _ConnectionsOverviewScreenState extends State<ConnectionsOverviewScreen>
                               children: [
                                 Flexible(
                                   child: customText(
-                                    title: request.senderName,
+                                    title: user.fullName,
                                     fontWeight: FontWeight.bold,
                                     color: colors.headingColor,
                                     fontSize: 14,
                                     overflow: TextOverflow.ellipsis,
                                   ),
                                 ),
-                                customText(
-                                  title: _timeAgo(request.createdAt),
-                                  fontSize: 11,
-                                  color: colors.subTitleColor,
-                                ),
+                                if (user.createdAt != null)
+                                  customText(
+                                    title: _timeAgo(user.createdAt!),
+                                    fontSize: 11,
+                                    color: colors.subTitleColor,
+                                  ),
                               ],
                             ),
                             if (bioLine != null) ...[
@@ -607,7 +571,7 @@ class _ConnectionsOverviewScreenState extends State<ConnectionsOverviewScreen>
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             InkWell(
-                              onTap: () => _respond(request, accept: true),
+                              onTap: () => _respond(user, accept: true),
                               child: Container(
                                 padding: const EdgeInsets.symmetric(
                                   vertical: 6,
@@ -627,7 +591,7 @@ class _ConnectionsOverviewScreenState extends State<ConnectionsOverviewScreen>
                             ),
                             const SizedBox(width: 8),
                             InkWell(
-                              onTap: () => _respond(request, accept: false),
+                              onTap: () => _respond(user, accept: false),
                               child: Container(
                                 padding: const EdgeInsets.symmetric(
                                   vertical: 6,
@@ -660,18 +624,21 @@ class _ConnectionsOverviewScreenState extends State<ConnectionsOverviewScreen>
 
   // ---- Sent Req tab ----
 
-  Future<void> _withdraw(SyncedContact contact) async {
-    if (_busyPhones.contains(contact.normalizedPhone)) return;
-    setState(() => _busyPhones.add(contact.normalizedPhone));
+  Future<void> _withdraw(ChatCircleUser user) async {
+    final requestId = user.requestId;
+    if (requestId == null || _busyRequestIds.contains(requestId)) return;
+    setState(() => _busyRequestIds.add(requestId));
     try {
-      await context.read<IntegratedChatProvider>().withdrawChatRequest(contact);
+      await context.read<IntegratedChatProvider>().withdrawOverviewRequest(
+        requestId,
+      );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text('Could not withdraw request: $e')));
     } finally {
-      if (mounted) setState(() => _busyPhones.remove(contact.normalizedPhone));
+      if (mounted) setState(() => _busyRequestIds.remove(requestId));
     }
   }
 
@@ -690,54 +657,52 @@ class _ConnectionsOverviewScreenState extends State<ConnectionsOverviewScreen>
   );
 
   Widget _buildSentList(IntegratedChatProvider provider, AppColors colors) {
-    if (provider.isLoadingContacts && provider.sentRequestContacts.isEmpty) {
+    if (provider.isLoadingOverview && provider.overviewSentRequests.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
-    final sent = provider.sentRequestContacts;
+    final sent = provider.overviewSentRequests;
     if (sent.isEmpty) {
       return Center(
         child: customText(
-          title: 'No sent requests',
+          title: provider.overviewError ?? 'No sent requests',
           color: colors.subTitleColor,
+          textAlign: TextAlign.center,
         ),
       );
     }
     return RefreshIndicator(
-      onRefresh: provider.refreshContacts,
+      onRefresh: provider.fetchConnectionsOverview,
       child: ListView.separated(
         padding: const EdgeInsets.symmetric(vertical: 8),
         itemCount: sent.length,
         separatorBuilder: (_, _) => const Divider(height: 1),
         itemBuilder: (context, index) {
-          final contact = sent[index];
-          final busy = _busyPhones.contains(contact.normalizedPhone);
+          final user = sent[index];
+          final busy =
+              user.requestId != null &&
+              _busyRequestIds.contains(user.requestId);
           return ListTile(
             onTap: () => _openProfile(
-              userId: contact.userId,
+              userId: user.otherUserId,
               actionButton: _requestSentPill(colors),
             ),
             leading: CircleAvatar(
               radius: 24,
               backgroundColor: colors.darkBlue?.withValues(alpha: 0.15),
               child: _avatarContent(
-                profileImageUrl: contact.profileImageUrl,
-                gender: contact.gender,
-                label: contact.label,
+                profileImageUrl: user.profileImageUrl,
+                gender: user.gender,
+                label: user.fullName,
                 colors: colors,
                 size: 48,
               ),
             ),
             title: customText(
-              title: contact.label,
+              title: user.fullName,
               fontWeight: FontWeight.w600,
               color: colors.headingColor,
             ),
-            subtitle: _bioLine(
-              profileHeadline: contact.profileHeadline,
-              latestExperience: contact.latestExperience,
-              latestEducation: contact.latestEducation,
-              colors: colors,
-            ),
+            subtitle: _bioLine(user, colors),
             trailing: busy
                 ? const SizedBox(
                     width: 20,
@@ -752,7 +717,7 @@ class _ConnectionsOverviewScreenState extends State<ConnectionsOverviewScreen>
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    onSelected: (_) => _withdraw(contact),
+                    onSelected: (_) => _withdraw(user),
                     itemBuilder: (_) => [
                       PopupMenuItem(
                         value: 'withdraw',
@@ -787,6 +752,7 @@ class _ConnectionsOverviewScreenState extends State<ConnectionsOverviewScreen>
       ),
       body: Consumer<IntegratedChatProvider>(
         builder: (context, provider, _) {
+          final counts = provider.overviewCounts;
           return Column(
             children: [
               TabBar(
@@ -808,10 +774,22 @@ class _ConnectionsOverviewScreenState extends State<ConnectionsOverviewScreen>
                   fontSize: 14,
                   fontWeight: FontWeight.normal,
                 ),
-                tabs: const [
-                  Tab(text: 'Connection'),
-                  Tab(text: 'Recieved Request'),
-                  Tab(text: 'Sent Request'),
+                tabs: [
+                  Tab(
+                    text: counts.connectionsCount > 0
+                        ? 'Connection (${counts.connectionsCount})'
+                        : 'Connection',
+                  ),
+                  Tab(
+                    text: counts.receivedCount > 0
+                        ? 'Recieved Request (${counts.receivedCount})'
+                        : 'Recieved Request',
+                  ),
+                  Tab(
+                    text: counts.sentCount > 0
+                        ? 'Sent Request (${counts.sentCount})'
+                        : 'Sent Request',
+                  ),
                 ],
               ),
               Expanded(

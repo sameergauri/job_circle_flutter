@@ -6,17 +6,16 @@ import 'package:job_circle/src/constants/colors.dart';
 import 'package:job_circle/src/provider/user_profile/user_profile_provider.dart';
 import 'package:job_circle/src/screen/integrated_chat/connections_overview_screen.dart';
 import 'package:job_circle/src/services/navigation/navigation_services.dart';
-import 'package:job_circle/src/utils/utils.dart';
 import 'package:job_circle/src/widgets/custom_network_image.dart';
 import 'package:job_circle/src/widgets/profile/profile_edit.dart/profile_basic_info_edit.dart';
 import 'package:job_circle/src/widgets/text/custom_text.dart';
 
-/// Name / subheadline / location / connection count / edit icon — the part
-/// of the profile header that stays in the normal scrolling body. The cover
-/// photo + avatar used to live right above this in the same widget; they
+/// Location / connection count / edit icon — the part of the profile header
+/// that stays in the normal scrolling body. The cover photo, avatar, name,
+/// and subheadline used to live right above this in the same widget; they
 /// now live in [CustomProfileSliverHeaderDelegate] (a collapsing sliver
 /// header above the scroll view) instead, so they can go edge-to-edge and
-/// collapse with scrolling. Nothing here changed otherwise.
+/// collapse with scrolling without also scrolling away separately here.
 class CustomBasicInfoContainer extends StatelessWidget {
   final ProfileProvider profileProvider;
 
@@ -28,30 +27,11 @@ class CustomBasicInfoContainer extends StatelessWidget {
     final colors = context.appColors;
     final profile = profileProvider.profile;
 
-    String subHeadlineText = "";
-    if (profile != null) {
-      if (profile.profileHeadline != null &&
-          profile.profileHeadline!.isNotEmpty &&
-          profile.profileHeadline != "null") {
-        subHeadlineText = profile.profileHeadline!;
-      } else if (profile.experiences != null &&
-          profile.experiences!.isNotEmpty) {
-        final exp = profile.experiences!.first;
-        subHeadlineText = "${exp.jobTitle} at ${exp.companyName}";
-      } else if (profile.educationDetails != null &&
-          profile.educationDetails!.isNotEmpty) {
-        final edu = profile.educationDetails!.first;
-        subHeadlineText = "${edu.degreeSpc} from ${edu.university}";
-      }
-    }
-
     return Container(
       decoration: BoxDecoration(color: colors.bgColor),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const SizedBox(height: 10),
-
           /// ---------------- Profile Info Section ----------------
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -62,57 +42,10 @@ class CustomBasicInfoContainer extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    // Always shows FirstName and LastName
-                    if (profile != null)
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          customText(
-                            title:
-                                "${profile.firstName.toString().toTitleCase()} ${profile.lastName.toString().toTitleCase()}",
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                            color: colors.headingColor,
-                          ),
-                          if (profile.isUserVerified == true)
-                            Padding(
-                              padding: const EdgeInsets.only(left: 5),
-                              child: Image.asset(
-                                CustomAssetUrl.verifyIcon,
-                                height: 18,
-                                color: colors.darkBlue,
-                              ),
-                            ),
-                          /*  if (profile.isUserVerified != true ||
-                              profile.isUserVerified == null)
-                            Padding(
-                              padding: const EdgeInsets.only(left: 8.0),
-                              child: CustomToggleButton(
-                                title: "Verify",
-                                onTap: () {},
-                              ),
-                            ), */
-                        ],
-                      ),
-                    if (subHeadlineText.isNotEmpty) ...[
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Expanded(
-                            child: customTextFornCambria(
-                              monst: false,
-                              title: subHeadlineText,
-                              softwrap: true,
-                              maxlines: 3,
-                              textAlign: TextAlign.center,
-                              fontSize: 14,
-                              fontWeight: FontWeight.normal,
-                              color: colors.headingColor,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
+                    // Name + subheadline now live in the collapsing cover
+                    // header above (CustomProfileSliverHeaderDelegate) —
+                    // they stay there through scroll instead of also
+                    // scrolling away here.
                     if (profile?.userLocation != null) ...[
                       customText(
                         title: capitalizeFirstLetter(
@@ -127,6 +60,7 @@ class CustomBasicInfoContainer extends StatelessWidget {
                     ],
                     if (profile?.connectionCount != null &&
                         profile!.connectionCount! > 0) ...[
+                      SizedBox(height: 10),
                       InkWell(
                         onTap: () {
                           NavigationService.push(
@@ -135,8 +69,9 @@ class CustomBasicInfoContainer extends StatelessWidget {
                         },
                         child: customText(
                           title: '${profile.connectionCount} Connection',
-                          fontSize: 15,
+                          fontSize: 12,
                           fontWeight: FontWeight.bold,
+                          fontStyle: FontStyle.italic,
                           color: colors.darkBlue,
                           textAlign: TextAlign.center,
                           maxlines: 1,

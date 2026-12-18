@@ -153,9 +153,10 @@ class CustomExperienceContainer extends StatelessWidget {
                     ),
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(12),
-                      color: Constants.lightdull,
+                      color: colors.bottomsheerCard1Color ?? Constants.lightdull,
                       border: Border.all(
-                        color: Constants.darkBlue.withValues(alpha: 0.3),
+                        color: (colors.darkBlue ?? Constants.darkBlue)
+                            .withValues(alpha: 0.3),
                         width: 1.2,
                         style: BorderStyle.solid,
                       ),
@@ -166,7 +167,7 @@ class CustomExperienceContainer extends StatelessWidget {
                           CustomAssetUrl.jobicon,
                           height: 32,
                           width: 32,
-                          color: Constants.darkBlue,
+                          color: colors.darkBlue ?? Constants.darkBlue,
                         ),
                         /*  Icon(
                           Icons.work_outline_rounded,
@@ -195,7 +196,7 @@ class CustomExperienceContainer extends StatelessWidget {
                             vertical: 6,
                           ),
                           decoration: BoxDecoration(
-                            color: Constants.darkBlue,
+                            color: colors.darkBlue ?? Constants.darkBlue,
                             borderRadius: BorderRadius.circular(8),
                           ),
                           child: customText(

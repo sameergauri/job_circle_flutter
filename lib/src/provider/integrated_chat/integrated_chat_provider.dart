@@ -7,6 +7,7 @@ import 'package:flutter_contacts/flutter_contacts.dart' show PermissionStatus;
 import 'package:geolocator/geolocator.dart' show Position;
 import 'package:job_circle/src/constants/enum.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_connection_models.dart';
+import 'package:job_circle/src/model/integrated_chat/chat_connections_overview_model.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_conversation_model.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_enums.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_label_model.dart';
@@ -192,13 +193,128 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
   List<SyncedContact> get phoneContacts =>
       _contacts.where((c) => !_isCircleContact(c)).toList();
 
-  /// Chat requests THIS user sent that are still pending — the "Sent" tab
-  /// on [ChatRequestsScreen], mirroring the "Requested" rows on the New
-  /// Chat screen (same underlying data, no separate backend list exists
-  /// for "requests I sent").
+  /// Direct conversations that represent an active connection — the
+  /// phonebook-free equivalent of [circleContacts] for screens that only
+  /// need "who am I already connected with" and must NOT trigger the
+  /// device contacts permission prompt to show it (sourced purely from
+  /// [loadConversations], a plain REST call).
+  List<ChatConversation> get connectedConversations => _conversations
+      .where(
+        (c) =>
+            c.conversationType == ConversationType.direct &&
+            c.connectionStatus != 'DISCONNECTED' &&
+            c.connected != false &&
+            c.canSendMessage,
+      )
+      .toList();
+
+  /// Chat requests THIS user sent that are still pending — mirrors the
+  /// "Requested" rows on the New Chat screen's Phone Contact tab (same
+  /// underlying phonebook-synced data). [overviewSentRequests] below is the
+  /// phonebook-free equivalent now used by [ChatRequestsScreen] and the
+  /// 3-tab connections overview screen.
   List<SyncedContact> get sentRequestContacts => _contacts
       .where((c) => c.relationship == ContactRelationship.requestSent)
       .toList();
+
+  // ---- Unified connections overview (GET /chat/connections/overview) ----
+  // Powers the 3-tab connections overview screen, ChatRequestsScreen, and
+  // the New Chat screen's My Circle tab — a single REST-only source for
+  // "who I'm connected with" / "requests I've received" / "requests I've
+  // sent", independent of the device-contacts sync used elsewhere in this
+  // provider. Kept entirely separate from [_contacts]/[circleContacts]/
+  // [sentRequestContacts]/[incomingRequests] — none of those are touched by
+  // anything below, so every existing caller of those keeps working as-is.
+  ConnectionsOverviewResponse? _connectionsOverview;
+  bool _isLoadingOverview = false;
+  String? _overviewError;
+  String _overviewQuery = '';
+  int _overviewRequestToken = 0;
+
+  ConnectionsOverviewResponse? get connectionsOverview => _connectionsOverview;
+  bool get isLoadingOverview => _isLoadingOverview;
+  String? get overviewError => _overviewError;
+  String get overviewQuery => _overviewQuery;
+
+  List<ChatCircleUser> get overviewConnections =>
+      _connectionsOverview?.connections ?? const [];
+  List<ChatCircleUser> get overviewReceivedRequests =>
+      _connectionsOverview?.receivedRequests ?? const [];
+  List<ChatCircleUser> get overviewSentRequests =>
+      _connectionsOverview?.sentRequests ?? const [];
+  ConnectionsOverviewCounts get overviewCounts =>
+      _connectionsOverview?.counts ?? const ConnectionsOverviewCounts();
+
+  /// Fetches `GET /api/v1/chat/connections/overview`. Always requests the
+  /// full `ALL` payload (every list + the counts together) regardless of
+  /// which single tab triggered the call — the three tabs/screens that use
+  /// this share one cached response, so a partial/tab-scoped fetch would
+  /// risk wiping the other two lists' already-loaded data on the next
+  /// render. [q] is trimmed and clamped to 100 chars, matching the
+  /// backend's own limit; omitted/empty clears the filter.
+  ///
+  /// A monotonically increasing request token guards against a slow
+  /// earlier call overwriting a newer one's result (e.g. firing again
+  /// right after a pull-to-refresh). On failure, [_overviewError] is set
+  /// but [_connectionsOverview] is left exactly as it was — the previous
+  /// lists stay on screen instead of the UI going blank.
+  Future<void> fetchConnectionsOverview({String? q, int page = 0}) async {
+    final trimmed = (q ?? _overviewQuery).trim();
+    final clamped = trimmed.length > 100 ? trimmed.substring(0, 100) : trimmed;
+    _overviewQuery = clamped;
+    final token = ++_overviewRequestToken;
+    _isLoadingOverview = true;
+    _overviewError = null;
+    notifyListeners();
+
+    try {
+      final result = await IntegratedChatApiService.getConnectionsOverview(
+        tab: 'ALL',
+        q: clamped.isEmpty ? null : clamped,
+        page: page,
+      );
+      if (token != _overviewRequestToken) return;
+      _connectionsOverview = result;
+    } catch (e) {
+      if (token != _overviewRequestToken) return;
+      _overviewError = e.toString().replaceAll('Exception: ', '');
+    } finally {
+      if (token == _overviewRequestToken) {
+        _isLoadingOverview = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  /// Withdraws a Sent request shown via [overviewSentRequests] — same
+  /// underlying `DELETE /requests/{id}` call [withdrawChatRequest] uses for
+  /// the phonebook-based Sent list, just addressed by bare `requestId`
+  /// since a [ChatCircleUser] row isn't tied to a device contact. Re-fetches
+  /// the overview afterward (success or failure) so the three lists/counts
+  /// resync with the server either way.
+  Future<void> withdrawOverviewRequest(int requestId) async {
+    try {
+      await IntegratedChatApiService.withdrawChatRequest(requestId);
+    } finally {
+      unawaited(fetchConnectionsOverview());
+    }
+  }
+
+  /// `CONNECTIONS_CHANGED` socket event — applies the fresh badge counts
+  /// immediately from `data.counts`, then re-fetches the overview so the
+  /// three lists catch up too. Only acts if the overview has been loaded at
+  /// least once this session (nothing to keep in sync otherwise).
+  void _handleConnectionsChangedEvent(Map<String, dynamic> data) {
+    if (_connectionsOverview == null) return;
+    final counts = data['counts'];
+    if (counts is Map) {
+      _connectionsOverview = _connectionsOverview!.copyWithCounts(
+        ConnectionsOverviewCounts.fromJson(counts as Map<String, dynamic>),
+      );
+      notifyListeners();
+    }
+    unawaited(fetchConnectionsOverview());
+  }
 
   /// Live client-side search within whichever contact list the caller is
   /// currently showing (My Circle or Phone Contact) — no API call.
@@ -1105,6 +1221,9 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
         break;
       case 'CONNECTION_RECONNECTED':
         _applyConnectionStatusEvent(data, connected: true);
+        break;
+      case 'CONNECTIONS_CHANGED':
+        _handleConnectionsChangedEvent(data);
         break;
       case 'MESSAGE':
       default:

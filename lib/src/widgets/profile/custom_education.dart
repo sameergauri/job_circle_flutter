@@ -148,9 +148,10 @@ class CustomEducationContainer extends StatelessWidget {
                     ),
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(12),
-                      color: Constants.lightdull,
+                      color: colors.bottomsheerCard1Color ?? Constants.lightdull,
                       border: Border.all(
-                        color: Constants.darkBlue.withValues(alpha: 0.3),
+                        color: (colors.darkBlue ?? Constants.darkBlue)
+                            .withValues(alpha: 0.3),
                         width: 1.2,
                         style: BorderStyle.solid,
                       ),
@@ -160,7 +161,7 @@ class CustomEducationContainer extends StatelessWidget {
                         CustomNetworkImage(
                           imageUrl: CustomIconUrl.profileeducation,
                           defaultIcon: Icons.school_outlined,
-                          color: colors.darkBlue,
+                          color: colors.darkBlue ?? Constants.darkBlue,
                           height: 26,
                           width: 26,
                         ),
@@ -186,7 +187,7 @@ class CustomEducationContainer extends StatelessWidget {
                             vertical: 5,
                           ),
                           decoration: BoxDecoration(
-                            color: Constants.darkBlue,
+                            color: colors.darkBlue ?? Constants.darkBlue,
                             borderRadius: BorderRadius.circular(8),
                           ),
                           child: customText(

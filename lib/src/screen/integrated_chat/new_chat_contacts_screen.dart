@@ -6,6 +6,7 @@ import 'package:job_circle/custom_icon_url.dart';
 import 'package:job_circle/global.dart';
 import 'package:job_circle/src/constants/colors.dart';
 import 'package:job_circle/src/constants/enum.dart';
+import 'package:job_circle/src/model/integrated_chat/chat_connections_overview_model.dart';
 import 'package:job_circle/src/model/integrated_chat/synced_contact_model.dart';
 import 'package:job_circle/src/provider/integrated_chat/integrated_chat_provider.dart';
 import 'package:job_circle/src/screen/integrated_chat/connection_profile_screen.dart';
@@ -60,7 +61,14 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<IntegratedChatProvider>().loadContactsSmooth();
+      final provider = context.read<IntegratedChatProvider>();
+      provider.loadContactsSmooth();
+      // My Circle tab is now sourced from the unified connections-overview
+      // endpoint (REST only), independent of the device-contacts sync
+      // above — this also means someone connected with the user isn't
+      // missed here just because they aren't in this device's own
+      // phonebook.
+      provider.fetchConnectionsOverview();
     });
     _searchController.addListener(() {
       setState(() => _query = _searchController.text.trim());
@@ -96,16 +104,44 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen>
   /// Received row opens, with the same Chat action this tile's own
   /// trailing button already shows (an already-connected contact has
   /// nothing to accept/reject, so that action never appears here).
-  void _openConnectionProfile(SyncedContact contact, AppColors colors) {
+  void _openCircleUserProfile(ChatCircleUser user, AppColors colors) {
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => ConnectionProfileScreen(
-          actionButton: _actionFor(contact, colors),
-          userId: contact.userId,
+          actionButton: _circleUserChatButton(user),
+          userId: user.otherUserId,
           anotherUserId: SharedPrefsHelper.getInt(ESharedPreferences.user_id),
         ),
       ),
+    );
+  }
+
+  void _openChatForCircleUser(ChatCircleUser user) {
+    final otherUserId = user.otherUserId;
+    final conversationId = user.conversationId;
+    if (otherUserId == null || conversationId == null) return;
+    // Replace this screen in the stack instead of pushing on top of it —
+    // back from the chat should land on the chat list (whoever opened
+    // this contacts screen), not bounce back through the contacts list.
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (_) => IntegratedChatDetailScreen(
+          conversationId: conversationId,
+          title: user.fullName,
+          avatarUrl: user.profileImageUrl,
+          gender: user.gender,
+          receiverId: otherUserId,
+        ),
+      ),
+    );
+  }
+
+  Widget _circleUserChatButton(ChatCircleUser user) {
+    return IconButton(
+      icon: Image.asset(CustomAssetUrl.wschat, height: 22, width: 22),
+      onPressed: () => _openChatForCircleUser(user),
     );
   }
 
@@ -346,51 +382,73 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen>
         !RegExp(r'[a-zA-Z]').hasMatch(trimmed);
   }
 
+  /// My Circle only — same case-insensitive name/phone contains check as
+  /// [IntegratedChatProvider.searchContacts], just over [ChatCircleUser]
+  /// instead of [SyncedContact].
+  List<ChatCircleUser> _filterCircleUsers(
+    List<ChatCircleUser> source,
+    String query,
+  ) {
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) return source;
+    return source
+        .where(
+          (u) =>
+              u.fullName.toLowerCase().contains(q) ||
+              (u.phone?.contains(q) ?? false),
+        )
+        .toList();
+  }
+
+  Widget _circleListView(IntegratedChatProvider provider, AppColors colors) {
+    final filtered = _isPhoneSearchQuery(_query)
+        // Number search: My Circle goes empty, same as before — a
+        // phone-number-like query is Phone Contact's job only.
+        ? const <ChatCircleUser>[]
+        : _filterCircleUsers(provider.overviewConnections, _query);
+    if (filtered.isEmpty) {
+      return Center(
+        child: customText(
+          title: _query.trim().isEmpty
+              ? (provider.isLoadingOverview ? 'Loading…' : 'No chats yet')
+              : 'No matches',
+          color: colors.subTitleColor,
+        ),
+      );
+    }
+    return RefreshIndicator(
+      onRefresh: provider.fetchConnectionsOverview,
+      child: ListView(
+        children: filtered.map((u) => _circleUserTile(u, colors)).toList(),
+      ),
+    );
+  }
+
   Widget _contactsListView(
     _ContactsTab tab,
     IntegratedChatProvider provider,
     AppColors colors,
   ) {
-    final source = tab == _ContactsTab.circle
-        ? provider.circleContacts
-        : provider.phoneContacts;
+    if (tab == _ContactsTab.circle) {
+      return _circleListView(provider, colors);
+    }
+    final source = provider.phoneContacts;
     final List<SyncedContact> filtered;
     if (_isPhoneSearchQuery(_query)) {
-      // Number search: My Circle tab goes empty; Phone Contact searches
-      // across both its sections (On Job Circle + Invite to Job Circle).
-      filtered = tab == _ContactsTab.circle
-          ? const []
-          : provider.searchContacts(source, _query);
+      filtered = provider.searchContacts(source, _query);
     } else {
       filtered = provider.searchContacts(source, _query);
     }
     return filtered.isEmpty
         ? Center(
             child: customText(
-              title: _query.trim().isEmpty
-                  ? (tab == _ContactsTab.circle
-                        ? 'No chats yet'
-                        : 'No contacts here')
-                  : 'No matches',
+              title: _query.trim().isEmpty ? 'No contacts here' : 'No matches',
               color: colors.subTitleColor,
             ),
           )
         : RefreshIndicator(
             onRefresh: provider.refreshContacts,
-            child: tab == _ContactsTab.circle
-                ? ListView(
-                    children: filtered
-                        .map(
-                          (c) => _contactTile(
-                            c,
-                            colors,
-                            showPhone: false,
-                            showProfileMedia: true,
-                          ),
-                        )
-                        .toList(),
-                  )
-                : _buildPhoneContactList(filtered, colors),
+            child: _buildPhoneContactList(filtered, colors),
           );
   }
 
@@ -446,7 +504,13 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen>
             return const Center(child: CircularProgressIndicator());
           }
 
-          if (provider.contacts.isEmpty) {
+          // A phonebook sync with nothing in it doesn't necessarily mean
+          // there's nothing to show — someone already connected with the
+          // user (via [IntegratedChatProvider.overviewConnections], the
+          // unified connections-overview endpoint) should still be
+          // reachable here even if they aren't in this device's own
+          // contacts at all.
+          if (provider.contacts.isEmpty && provider.overviewConnections.isEmpty) {
             // Permission denied and "granted but this device has 0
             // contacts" are different states — conflating them into one
             // message would tell someone who already tapped "Allow" to go
@@ -505,7 +569,8 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen>
             );
           }
 
-          final hasCircle = provider.hasCircleContacts;
+          final hasCircle =
+              provider.hasCircleContacts || provider.overviewConnections.isNotEmpty;
           final tabKeys = <_ContactsTab>[
             if (hasCircle) _ContactsTab.circle,
             _ContactsTab.phone,
@@ -605,38 +670,47 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen>
     fontWeight: FontWeight.bold,
   );
 
-  /// My Circle only — no photo yet falls back to a gender icon before the
-  /// plain initial; Phone Contact always uses the initial (never a photo
-  /// or gender icon), regardless of what the sync response has.
-  Widget _genderFallbackAvatar(SyncedContact contact, AppColors colors) {
-    final gender = contact.gender?.toLowerCase();
-    if (gender == 'male') {
+  /// Photo if present, else a gender icon, else the plain initial — shared
+  /// by My Circle (own tile below) and used directly here by Phone
+  /// Contact's own avatar helpers.
+  Widget _genderFallbackAvatarFor({
+    required String? gender,
+    required String label,
+    required AppColors colors,
+    double size = 40,
+  }) {
+    final g = gender?.toLowerCase();
+    if (g == 'male') {
       return ClipOval(
         child: Image(
           image: const AssetImage(CustomAssetUrl.maleicon),
-          width: 40,
-          height: 40,
+          width: size,
+          height: size,
           fit: BoxFit.cover,
         ),
       );
     }
-    if (gender == 'female') {
+    if (g == 'female') {
       return ClipOval(
         child: Image(
           image: const AssetImage(CustomAssetUrl.femalicon),
-          width: 40,
-          height: 40,
+          width: size,
+          height: size,
           fit: BoxFit.cover,
         ),
       );
     }
-    return _avatarInitial(contact.label, colors);
+    return _avatarInitial(label, colors);
   }
 
-  Widget _circleAvatarContent(SyncedContact contact, AppColors colors) {
-    final avatar = contact.profileImageUrl;
+  Widget _circleUserAvatarContent(ChatCircleUser user, AppColors colors) {
+    final avatar = user.profileImageUrl;
     if (avatar == null || avatar.isEmpty) {
-      return _genderFallbackAvatar(contact, colors);
+      return _genderFallbackAvatarFor(
+        gender: user.gender,
+        label: user.fullName,
+        colors: colors,
+      );
     }
     // backgroundImage has no error-widget fallback — a dead/forbidden URL
     // (this backend returns some as private S3 keys) would just leave a
@@ -648,105 +722,84 @@ class _NewChatContactsScreenState extends State<NewChatContactsScreen>
         width: 40,
         height: 40,
         fit: BoxFit.cover,
-        errorBuilder: (_, _, _) => _genderFallbackAvatar(contact, colors),
+        errorBuilder: (_, _, _) => _genderFallbackAvatarFor(
+          gender: user.gender,
+          label: user.fullName,
+          colors: colors,
+        ),
       ),
     );
   }
 
-  /// My Circle only — profile headline (max 2 lines, ellipsis), else latest
-  /// experience ("role || company"), else latest education
-  /// ("degree from university"), else nothing.
-  Widget? _circleBioLine(SyncedContact contact, AppColors colors) {
-    final headline = contact.profileHeadline?.trim();
-    if (headline != null &&
-        headline.isNotEmpty &&
-        headline != "null" &&
-        headline != "NULL") {
-      return customText(
-        title: headline,
-        fontSize: 12,
-        color: colors.subTitleColor,
-        maxlines: 2,
-        overflow: TextOverflow.ellipsis,
-      );
-    }
+  /// My Circle only — profile headline, else latest experience ("role ||
+  /// company"), else latest education ("degree from university"), else
+  /// nothing.
+  Widget? _circleUserBioLine(ChatCircleUser user, AppColors colors) {
+    final text = user.bioLine;
+    if (text == null || text.isEmpty) return null;
+    return customText(
+      title: text,
+      fontSize: 12,
+      color: colors.subTitleColor,
+      maxlines: 2,
+      overflow: TextOverflow.ellipsis,
+    );
+  }
 
-    final experience = contact.latestExperience;
-    final role = experience?.role?.trim() ?? '';
-    final company = experience?.companyName?.trim() ?? '';
-    if (role.isNotEmpty || company.isNotEmpty) {
-      final text = [role, company].where((s) => s.isNotEmpty).join(' || ');
-      return customText(
-        title: text,
-        fontSize: 12,
-        color: colors.subTitleColor,
-        maxlines: 2,
-        overflow: TextOverflow.ellipsis,
-      );
-    }
-
-    final education = contact.latestEducation;
-    final degree = education?.degreeSpc?.trim() ?? '';
-    final university = education?.university?.trim() ?? '';
-    if (degree.isNotEmpty || university.isNotEmpty) {
-      final text = degree.isNotEmpty && university.isNotEmpty
-          ? '$degree from $university'
-          : (degree.isNotEmpty ? degree : university);
-      return customText(
-        title: text,
-        fontSize: 12,
-        color: colors.subTitleColor,
-        maxlines: 2,
-        overflow: TextOverflow.ellipsis,
-      );
-    }
-
-    return null;
+  /// My Circle row, sourced from [IntegratedChatProvider.overviewConnections]
+  /// (the unified connections-overview endpoint) instead of the
+  /// device-contacts sync [_contactTile] below reads for Phone Contact —
+  /// so someone connected with the user shows up here even if they aren't
+  /// in this device's own phonebook at all.
+  Widget _circleUserTile(ChatCircleUser user, AppColors colors) {
+    return ListTile(
+      onTap: () => _openCircleUserProfile(user, colors),
+      leading: CircleAvatar(
+        backgroundColor: colors.chatIconColor?.withValues(alpha: 0.15),
+        child: _circleUserAvatarContent(user, colors),
+      ),
+      title: customText(
+        title: user.fullName,
+        fontWeight: FontWeight.w600,
+        color: colors.headingColor,
+      ),
+      subtitle: _circleUserBioLine(user, colors),
+      trailing: _circleUserChatButton(user),
+    );
   }
 
   Widget _contactTile(
     SyncedContact contact,
     AppColors colors, {
     bool showPhone = true,
-    bool showProfileMedia = false,
     int avatarColorIndex = 0,
   }) {
     final busy = _busyNumbers.contains(contact.normalizedPhone);
-    // My Circle shows the JobCircle name (contact.label); Phone Contact
-    // (both the "On Job Circle" and "Invite to Job Circle" sections)
-    // shows the name exactly as saved in the device's own phonebook.
-    final displayName = showProfileMedia
-        ? contact.label
-        : (contact.displayName.isNotEmpty
-              ? contact.displayName
-              : contact.label);
+    // Phone Contact (both the "On Job Circle" and "Invite to Job Circle"
+    // sections) shows the name exactly as saved in the device's own
+    // phonebook.
+    final displayName = contact.displayName.isNotEmpty
+        ? contact.displayName
+        : contact.label;
     return ListTile(
-      onTap: showProfileMedia
-          ? () => _openConnectionProfile(contact, colors)
-          : null,
       leading: CircleAvatar(
-        backgroundColor: showProfileMedia
-            ? colors.chatIconColor?.withValues(alpha: 0.15)
-            : _phoneAvatarColors[avatarColorIndex % _phoneAvatarColors.length]
-                  .withValues(alpha: 0.25),
-        child: showProfileMedia
-            ? _circleAvatarContent(contact, colors)
-            : _avatarInitial(displayName, colors),
+        backgroundColor:
+            _phoneAvatarColors[avatarColorIndex % _phoneAvatarColors.length]
+                .withValues(alpha: 0.25),
+        child: _avatarInitial(displayName, colors),
       ),
       title: customText(
         title: displayName,
         fontWeight: FontWeight.w600,
         color: colors.headingColor,
       ),
-      subtitle: showProfileMedia
-          ? _circleBioLine(contact, colors)
-          : (showPhone
-                ? customText(
-                    title: contact.phone,
-                    fontSize: 12,
-                    color: colors.subTitleColor,
-                  )
-                : null),
+      subtitle: showPhone
+          ? customText(
+              title: contact.phone,
+              fontSize: 12,
+              color: colors.subTitleColor,
+            )
+          : null,
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [

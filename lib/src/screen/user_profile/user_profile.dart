@@ -38,6 +38,7 @@ class _UserProfileState extends State<UserProfile> {
   FileUploader fileUploader = FileUploader();
   final bool _localLoading = false;
   final TextEditingController _searchController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
   bool _isSearching = false;
 
   @override
@@ -52,7 +53,28 @@ class _UserProfileState extends State<UserProfile> {
   @override
   void dispose() {
     _searchController.dispose();
+    _scrollController.dispose();
     super.dispose();
+  }
+
+  /// If the user lets go mid-collapse (neither fully expanded nor fully
+  /// collapsed), snap the cover header the rest of the way to whichever
+  /// end it's closer to, instead of leaving it stuck half-collapsed.
+  bool _onHeaderScrollEnd(
+    ScrollEndNotification notification,
+    double collapseRange,
+  ) {
+    if (!_scrollController.hasClients || collapseRange <= 0) return false;
+    final offset = _scrollController.offset;
+    if (offset > 0 && offset < collapseRange) {
+      final target = offset < collapseRange / 2 ? 0.0 : collapseRange;
+      _scrollController.animateTo(
+        target,
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+      );
+    }
+    return false;
   }
 
   void _toggleSearch() => setState(() => _isSearching = true);
@@ -91,8 +113,11 @@ class _UserProfileState extends State<UserProfile> {
         final screenHeight = MediaQuery.of(context).size.height;
         final topPadding = MediaQuery.of(context).padding.top;
         final coverHeight = (screenHeight / 6.5).clamp(110.0, 170.0);
-        const coverOverlap = 40.0;
         final collapsedHeight = kToolbarHeight + topPadding;
+        final expandedHeight =
+            coverHeight +
+            CustomProfileSliverHeaderDelegate.avatarOverlap +
+            CustomProfileSliverHeaderDelegate.nameBlockHeight;
 
         return AnnotatedRegion<SystemUiOverlayStyle>(
           value: const SystemUiOverlayStyle(
@@ -129,14 +154,21 @@ class _UserProfileState extends State<UserProfile> {
                 onRefresh: () async {
                   await provider.fetchProfile();
                 },
-                child: CustomScrollView(
+                child: NotificationListener<ScrollEndNotification>(
+                  onNotification: (notification) => _onHeaderScrollEnd(
+                    notification,
+                    expandedHeight - collapsedHeight,
+                  ),
+                  child: CustomScrollView(
+                  controller: _scrollController,
                   physics: const BouncingScrollPhysics(),
                   slivers: [
                     SliverPersistentHeader(
                       pinned: true,
                       delegate: CustomProfileSliverHeaderDelegate(
                         profileProvider: provider,
-                        expandedHeight: coverHeight + coverOverlap,
+                        coverHeight: coverHeight,
+                        expandedHeight: expandedHeight,
                         collapsedHeight: collapsedHeight,
                         topPadding: topPadding,
                         isSearching: _isSearching,
@@ -320,6 +352,7 @@ class _UserProfileState extends State<UserProfile> {
                   ),
                 ),
                   ],
+                ),
                 ),
               ),
             ),

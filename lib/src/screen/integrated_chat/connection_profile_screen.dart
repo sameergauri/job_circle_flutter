@@ -37,6 +37,7 @@ class ConnectionProfileScreen extends StatefulWidget {
 class _ConnectionProfileScreenState extends State<ConnectionProfileScreen> {
   ProfileModel? _fetchedProfile;
   bool _isLoadingProfile = false;
+  final ScrollController _scrollController = ScrollController();
 
   @override
   void initState() {
@@ -60,6 +61,32 @@ class _ConnectionProfileScreenState extends State<ConnectionProfileScreen> {
             setState(() => _isLoadingProfile = false);
           });
     }
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  /// If the user lets go mid-collapse (neither fully expanded nor fully
+  /// collapsed), snap the cover header the rest of the way to whichever
+  /// end it's closer to, instead of leaving it stuck half-collapsed.
+  bool _onHeaderScrollEnd(
+    ScrollEndNotification notification,
+    double collapseRange,
+  ) {
+    if (!_scrollController.hasClients || collapseRange <= 0) return false;
+    final offset = _scrollController.offset;
+    if (offset > 0 && offset < collapseRange) {
+      final target = offset < collapseRange / 2 ? 0.0 : collapseRange;
+      _scrollController.animateTo(
+        target,
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+      );
+    }
+    return false;
   }
 
   int get _connectionCount => _fetchedProfile?.connectionCount ?? 0;
@@ -225,8 +252,11 @@ class _ConnectionProfileScreenState extends State<ConnectionProfileScreen> {
       child: Image.network(
         resolvedUrl,
         fit: BoxFit.cover,
-        errorBuilder: (_, _, _) =>
-            Container(width: double.infinity, height: height, color: fallbackColor),
+        errorBuilder: (_, _, _) => Container(
+          width: double.infinity,
+          height: height,
+          color: fallbackColor,
+        ),
       ),
     );
   }
@@ -301,9 +331,18 @@ class _ConnectionProfileScreenState extends State<ConnectionProfileScreen> {
                       .trim();
             final topPadding = MediaQuery.of(context).padding.top;
             final collapsedHeight = kToolbarHeight + topPadding;
-            final expandedHeight = bannerHeight + overlap;
+            final expandedHeight =
+                bannerHeight +
+                overlap +
+                _ConnectionCoverHeaderDelegate.nameBlockHeight;
 
-            return CustomScrollView(
+            return NotificationListener<ScrollEndNotification>(
+              onNotification: (notification) => _onHeaderScrollEnd(
+                notification,
+                expandedHeight - collapsedHeight,
+              ),
+              child: CustomScrollView(
+              controller: _scrollController,
               physics: const BouncingScrollPhysics(),
               slivers: [
                 SliverPersistentHeader(
@@ -319,6 +358,8 @@ class _ConnectionProfileScreenState extends State<ConnectionProfileScreen> {
                     avatarBuilder: (size) => _avatar(size, colors),
                     name: name,
                     subtitle: subHeadlineText,
+                    isVerified: _fetchedProfile?.isUserVerified == true,
+                    verifiedColor: verifiedColor,
                     colors: colors,
                     headerSurfaceColor: headerSurfaceColor,
                     headerTextColor: headerTextColor,
@@ -332,119 +373,77 @@ class _ConnectionProfileScreenState extends State<ConnectionProfileScreen> {
                       children: [
                         SizedBox(height: 6 * scale),
                         if (_fetchedProfile == null && _isLoadingProfile)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 12),
-                          child: CircularProgressIndicator(),
-                        )
-                      else ...[
-                        Padding(
-                          padding: EdgeInsets.only(
-                            left: horizontalPad,
-                            right: horizontalPad,
-                            top: 4 * scale,
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Flexible(
-                                child: customText(
-                                  title: name,
-                                  fontSize: 18 * scale,
-                                  fontWeight: FontWeight.bold,
-                                  color: colors.headingColor,
-                                  textAlign: TextAlign.center,
-                                  maxlines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 12),
+                            child: CircularProgressIndicator(),
+                          )
+                        else ...[
+                          // Name + subheadline now live in the collapsing
+                          // cover header above (_ConnectionCoverHeaderDelegate)
+                          // — they stay there through scroll instead of also
+                          // scrolling away here.
+                          if (locationLine != null) ...[
+                            SizedBox(height: 6 * scale),
+                            Padding(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: horizontalPad,
                               ),
-                              if (_fetchedProfile?.isUserVerified == true)
-                                Padding(
-                                  padding: const EdgeInsets.only(left: 5),
-                                  child: Image.asset(
-                                    CustomAssetUrl.verifyIcon,
-                                    height: 16 * scale,
-                                    color: verifiedColor,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                        if (locationLine != null) ...[
-                          SizedBox(height: 2 * scale),
-                          Padding(
-                            padding: EdgeInsets.symmetric(
-                              horizontal: horizontalPad,
+                              child: locationLine,
                             ),
-                            child: locationLine,
-                          ),
-                        ],
-                        if (subHeadlineText.isNotEmpty) ...[
-                          SizedBox(height: 3 * scale),
+                          ],
+                          SizedBox(height: 8 * scale),
                           Padding(
                             padding: EdgeInsets.symmetric(
                               horizontal: horizontalPad,
                             ),
                             child: customText(
-                              title: subHeadlineText,
-                              softwrap: true,
-                              maxlines: 3,
+                              title: '$_connectionCount Connection',
+                              fontSize: 12 * scale,
+                              fontWeight: FontWeight.bold,
+                              color: verifiedColor,
                               textAlign: TextAlign.center,
-                              fontSize: 14 * scale,
-                              fontWeight: FontWeight.normal,
-                              color: colors.headingColor,
+                              fontStyle: FontStyle.italic,
+                              maxlines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          SizedBox(height: 2 * scale),
+                          Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: horizontalPad,
+                            ),
+                            child: customText(
+                              title:
+                                  '$_mutualConnectionCount Mutual Connection',
+                              fontSize: 12 * scale,
+                              fontStyle: FontStyle.italic,
+                              color: colors.subTitleColor,
+                              textAlign: TextAlign.center,
+                              maxlines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
                         ],
-                        SizedBox(height: 8 * scale),
-                        Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: horizontalPad,
+                        if (widget.actionButton != null) ...[
+                          SizedBox(height: 12 * scale),
+                          Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: horizontalPad,
+                            ),
+                            child: widget.actionButton!,
                           ),
-                          child: customText(
-                            title: '$_connectionCount Connection',
-                            fontSize: 15 * scale,
-                            fontWeight: FontWeight.bold,
-                            color: verifiedColor,
-                            textAlign: TextAlign.center,
-                            maxlines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        SizedBox(height: 2 * scale),
-                        Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: horizontalPad,
-                          ),
-                          child: customText(
-                            title: '$_mutualConnectionCount Mutual Connection',
-                            fontSize: 12 * scale,
-                            fontStyle: FontStyle.italic,
-                            color: colors.subTitleColor,
-                            textAlign: TextAlign.center,
-                            maxlines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
+                        ],
+                        //SizedBox(height: 16 * scale),
+                        if (_fetchedProfile != null)
+                          ..._profileSections(colors),
+                        SizedBox(height: 24 * scale),
                       ],
-                      if (widget.actionButton != null) ...[
-                        SizedBox(height: 12 * scale),
-                        Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: horizontalPad,
-                          ),
-                          child: widget.actionButton!,
-                        ),
-                      ],
-                      //SizedBox(height: 16 * scale),
-                      if (_fetchedProfile != null) ..._profileSections(colors),
-                      SizedBox(height: 24 * scale),
-                    ],
+                    ),
                   ),
                 ),
+              ],
               ),
-            ],
-          );
+            );
           },
         ),
       ),
@@ -533,6 +532,11 @@ class _ConnectionProfileScreenState extends State<ConnectionProfileScreen> {
 /// edit/upload affordance (this is a read-only view of someone else's
 /// profile).
 class _ConnectionCoverHeaderDelegate extends SliverPersistentHeaderDelegate {
+  /// Extra space reserved below the avatar for the name + subheadline
+  /// block — must be added to `bannerHeight + overlap` when computing this
+  /// delegate's `expandedHeight`.
+  static const double nameBlockHeight = 54.0;
+
   final double expandedHeight;
   final double collapsedHeight;
   final double topPadding;
@@ -543,6 +547,8 @@ class _ConnectionCoverHeaderDelegate extends SliverPersistentHeaderDelegate {
   final Widget Function(double size) avatarBuilder;
   final String name;
   final String subtitle;
+  final bool isVerified;
+  final Color verifiedColor;
   final AppColors colors;
   final Color headerSurfaceColor;
   final Color headerTextColor;
@@ -558,6 +564,8 @@ class _ConnectionCoverHeaderDelegate extends SliverPersistentHeaderDelegate {
     required this.avatarBuilder,
     required this.name,
     required this.subtitle,
+    required this.isVerified,
+    required this.verifiedColor,
     required this.colors,
     required this.headerSurfaceColor,
     required this.headerTextColor,
@@ -577,7 +585,8 @@ class _ConnectionCoverHeaderDelegate extends SliverPersistentHeaderDelegate {
   ) {
     final collapseRange = (maxExtent - minExtent).clamp(1.0, double.infinity);
     final t = (shrinkOffset / collapseRange).clamp(0.0, 1.0);
-    final iconColor = Color.lerp(Colors.white, headerTextColor, t) ?? Colors.white;
+    final iconColor =
+        Color.lerp(Colors.white, headerTextColor, t) ?? Colors.white;
     final collapsedTextColor =
         Color.lerp(Colors.white, headerTextColor, t) ?? Colors.white;
     final collapsedSubtitleColor =
@@ -642,6 +651,60 @@ class _ConnectionCoverHeaderDelegate extends SliverPersistentHeaderDelegate {
                   ),
                   child: avatarBuilder(avatarSize),
                 ),
+              ),
+            ),
+          ),
+          // ---- Name + subheadline, directly under the avatar — collapses
+          // into the pinned mini header below instead of living separately
+          // in the scrolling body. ----
+          Positioned(
+            top: coverHeight - overlap + avatarSize + 6 + 8,
+            left: 16,
+            right: 16,
+            child: Opacity(
+              opacity: 1 - t,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Flexible(
+                        child: customText(
+                          title: name,
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                          color: colors.headingColor,
+                          textAlign: TextAlign.center,
+                          maxlines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (isVerified)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 5),
+                          child: Image.asset(
+                            CustomAssetUrl.verifyIcon,
+                            height: 16,
+                            color: verifiedColor,
+                          ),
+                        ),
+                    ],
+                  ),
+                  if (subtitle.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: customText(
+                        title: subtitle,
+                        fontSize: 13,
+                        fontWeight: FontWeight.normal,
+                        color: colors.headingColor,
+                        textAlign: TextAlign.center,
+                        maxlines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
               ),
             ),
           ),

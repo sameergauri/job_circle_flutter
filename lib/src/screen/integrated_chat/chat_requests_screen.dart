@@ -4,21 +4,21 @@ import 'package:flutter/material.dart';
 import 'package:job_circle/custom_icon_url.dart';
 import 'package:job_circle/global.dart';
 import 'package:job_circle/src/constants/colors.dart';
-import 'package:job_circle/src/constants/enum.dart';
-import 'package:job_circle/src/model/integrated_chat/chat_request_model.dart';
-import 'package:job_circle/src/model/integrated_chat/synced_contact_model.dart';
+import 'package:job_circle/src/model/integrated_chat/chat_connections_overview_model.dart';
 import 'package:job_circle/src/screen/integrated_chat/connection_profile_screen.dart';
 import 'package:job_circle/src/provider/integrated_chat/integrated_chat_provider.dart';
 import 'package:job_circle/src/screen/integrated_chat/integrated_chat_detail_screen.dart';
 import 'package:job_circle/src/screen/integrated_chat/integrated_chat_list_screen.dart';
-import 'package:job_circle/src/utils/shared_preference/shared_preference.dart';
 import 'package:job_circle/src/widgets/text/custom_text.dart';
 import 'package:provider/provider.dart';
 
 /// Chat requests — "Received" (someone wants to chat with you: Accept
 /// opens the new conversation right away, Cancel just dismisses it) and
 /// "Sent" (requests you sent that are still pending: a trash icon
-/// withdraws one, same as the New Chat screen's per-row "Withdrawn").
+/// withdraws one, same as the New Chat screen's per-row "Withdrawn"). Both
+/// tabs are sourced from the unified `GET /api/v1/chat/connections/overview`
+/// endpoint (via [IntegratedChatProvider.fetchConnectionsOverview]), so
+/// neither needs the device-contacts/phonebook permission at all.
 class ChatRequestsScreen extends StatefulWidget {
   /// 0 = Received (default), 1 = Sent — lets a caller (e.g. the Job Detail
   /// page's "View Request" dialog action) land directly on the Sent tab.
@@ -33,7 +33,6 @@ class ChatRequestsScreen extends StatefulWidget {
 class _ChatRequestsScreenState extends State<ChatRequestsScreen>
     with SingleTickerProviderStateMixin {
   final Set<int> _busyRequestIds = {};
-  final Set<String> _busyPhones = {};
   Timer? _refreshTimer;
   late final TabController _tabController;
 
@@ -46,18 +45,12 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
       initialIndex: widget.initialTabIndex.clamp(0, 1),
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final provider = context.read<IntegratedChatProvider>();
-      provider.loadIncomingRequests();
-      // This screen can be opened straight from the home page's bell icon
-      // without ever visiting the New Chat screen first — the "Sent" tab
-      // needs the contact cache/sync loaded too, not just incoming
-      // requests, or it would have nothing to show.
-      provider.loadContactsSmooth();
+      context.read<IntegratedChatProvider>().fetchConnectionsOverview();
     });
-    // Backup for the live socket push — catches up a missed CHAT_REQUEST
-    // notification within 15s instead of needing a manual pull-to-refresh.
+    // Backup for the live socket push (CONNECTIONS_CHANGED) — catches up a
+    // missed event within 15s instead of needing a manual pull-to-refresh.
     _refreshTimer = Timer.periodic(const Duration(seconds: 15), (_) {
-      context.read<IntegratedChatProvider>().loadIncomingRequests();
+      context.read<IntegratedChatProvider>().fetchConnectionsOverview();
     });
   }
 
@@ -68,18 +61,21 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
     super.dispose();
   }
 
-  Future<void> _withdraw(SyncedContact contact) async {
-    if (_busyPhones.contains(contact.normalizedPhone)) return;
-    setState(() => _busyPhones.add(contact.normalizedPhone));
+  Future<void> _withdraw(ChatCircleUser user) async {
+    final requestId = user.requestId;
+    if (requestId == null || _busyRequestIds.contains(requestId)) return;
+    setState(() => _busyRequestIds.add(requestId));
     try {
-      await context.read<IntegratedChatProvider>().withdrawChatRequest(contact);
+      await context.read<IntegratedChatProvider>().withdrawOverviewRequest(
+        requestId,
+      );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text('Could not withdraw request: $e')));
     } finally {
-      if (mounted) setState(() => _busyPhones.remove(contact.normalizedPhone));
+      if (mounted) setState(() => _busyRequestIds.remove(requestId));
     }
   }
 
@@ -157,110 +153,81 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
     );
   }
 
-  /// Profile headline (max 2 lines, ellipsis), else latest experience
-  /// ("role || company"), else latest education ("degree from
-  /// university"), else nothing — shared by Received and Sent.
-  Widget? _bioLine({
-    required String? profileHeadline,
-    required LatestExperience? latestExperience,
-    required LatestEducation? latestEducation,
-    required AppColors colors,
-  }) {
-    final headline = profileHeadline?.trim();
-    if (headline != null && headline.isNotEmpty) {
-      return customText(
-        title: headline,
-        fontSize: 12,
-        color: colors.headingColor,
-        maxlines: 2,
-        overflow: TextOverflow.ellipsis,
-      );
-    }
-
-    final role = latestExperience?.role?.trim() ?? '';
-    final company = latestExperience?.companyName?.trim() ?? '';
-    if (role.isNotEmpty || company.isNotEmpty) {
-      final text = [role, company].where((s) => s.isNotEmpty).join(' || ');
-      return customText(
-        title: text,
-        fontSize: 12,
-        color: colors.headingColor,
-        maxlines: 2,
-        overflow: TextOverflow.ellipsis,
-      );
-    }
-
-    final degree = latestEducation?.degreeSpc?.trim() ?? '';
-    final university = latestEducation?.university?.trim() ?? '';
-    if (degree.isNotEmpty || university.isNotEmpty) {
-      final text = degree.isNotEmpty && university.isNotEmpty
-          ? '$degree from $university'
-          : (degree.isNotEmpty ? degree : university);
-      return customText(
-        title: text,
-        fontSize: 12,
-        color: colors.headingColor,
-        maxlines: 2,
-        overflow: TextOverflow.ellipsis,
-      );
-    }
-
-    return null;
+  /// Profile headline, else latest experience ("role || company"), else
+  /// latest education ("degree from university"), else nothing — shared by
+  /// Received and Sent.
+  Widget? _bioLine(ChatCircleUser user, AppColors colors) {
+    final text = user.bioLine;
+    if (text == null || text.isEmpty) return null;
+    return customText(
+      title: text,
+      fontSize: 12,
+      color: colors.headingColor,
+      maxlines: 2,
+      overflow: TextOverflow.ellipsis,
+    );
   }
 
   Widget _buildSentList(IntegratedChatProvider provider, AppColors colors) {
-    final sent = provider.sentRequestContacts;
+    if (provider.isLoadingOverview && provider.overviewSentRequests.isEmpty) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final sent = provider.overviewSentRequests;
     if (sent.isEmpty) {
       return Center(
         child: customText(
-          title: 'No sent requests',
+          title: provider.overviewError ?? 'No sent requests',
           color: colors.subTitleColor,
+          textAlign: TextAlign.center,
         ),
       );
     }
-    return ListView.separated(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      itemCount: sent.length,
-      separatorBuilder: (_, _) => const Divider(height: 1),
-      itemBuilder: (context, index) {
-        final contact = sent[index];
-        final busy = _busyPhones.contains(contact.normalizedPhone);
-        return ListTile(
-          leading: CircleAvatar(
-            radius: 20,
-            backgroundColor: colors.chatIconColor?.withValues(alpha: 0.15),
-            child: _avatarContent(
-              profileImageUrl: contact.profileImageUrl,
-              gender: contact.gender,
-              label: contact.label,
-              colors: colors,
-              size: 40,
+    return RefreshIndicator(
+      onRefresh: provider.fetchConnectionsOverview,
+      child: ListView.separated(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        itemCount: sent.length,
+        separatorBuilder: (_, _) => const Divider(height: 1),
+        itemBuilder: (context, index) {
+          final user = sent[index];
+          final busy =
+              user.requestId != null &&
+              _busyRequestIds.contains(user.requestId);
+          return ListTile(
+            leading: CircleAvatar(
+              radius: 20,
+              backgroundColor: colors.chatIconColor?.withValues(alpha: 0.15),
+              child: _avatarContent(
+                profileImageUrl: user.profileImageUrl,
+                gender: user.gender,
+                label: user.fullName,
+                colors: colors,
+                size: 40,
+              ),
             ),
-          ),
-          title: customText(
-            title: contact.label,
-            fontWeight: FontWeight.w600,
-            color: colors.headingColor,
-          ),
-          subtitle: _bioLine(
-            profileHeadline: contact.profileHeadline,
-            latestExperience: contact.latestExperience,
-            latestEducation: contact.latestEducation,
-            colors: colors,
-          ),
-          trailing: busy
-              ? const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : IconButton(
-                  tooltip: 'Withdraw request',
-                  icon: Icon(Icons.delete_outline, color: colors.subTitleColor),
-                  onPressed: () => _withdraw(contact),
-                ),
-        );
-      },
+            title: customText(
+              title: user.fullName,
+              fontWeight: FontWeight.w600,
+              color: colors.headingColor,
+            ),
+            subtitle: _bioLine(user, colors),
+            trailing: busy
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : IconButton(
+                    tooltip: 'Withdraw request',
+                    icon: Icon(
+                      Icons.delete_outline,
+                      color: colors.subTitleColor,
+                    ),
+                    onPressed: () => _withdraw(user),
+                  ),
+          );
+        },
+      ),
     );
   }
 
@@ -272,21 +239,21 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
     return '${diff.inDays}d ago';
   }
 
-  Future<void> _respond(
-    IncomingChatRequest request, {
-    required bool accept,
-  }) async {
-    if (_busyRequestIds.contains(request.requestId)) return;
-    setState(() => _busyRequestIds.add(request.requestId));
+  Future<void> _respond(ChatCircleUser user, {required bool accept}) async {
+    final requestId = user.requestId;
+    if (requestId == null || _busyRequestIds.contains(requestId)) return;
+    setState(() => _busyRequestIds.add(requestId));
     final provider = context.read<IntegratedChatProvider>();
     try {
       final result = await provider.respondToRequest(
-        requestId: request.requestId,
+        requestId: requestId,
         accept: accept,
       );
+      unawaited(provider.fetchConnectionsOverview());
       if (!mounted) return;
       final conversationId = result.conversationId ?? result.conversation?.id;
-      if (accept && conversationId != null) {
+      final otherUserId = user.otherUserId;
+      if (accept && conversationId != null && otherUserId != null) {
         // This screen was pushed straight from the home page's bell icon,
         // bypassing the chat list entirely. Replace it with the chat list
         // first, then push the conversation on top — so back from the
@@ -300,9 +267,9 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
           MaterialPageRoute(
             builder: (_) => IntegratedChatDetailScreen(
               conversationId: conversationId,
-              title: request.senderName,
-              avatarUrl: request.senderProfileImageUrl,
-              receiverId: request.senderId,
+              title: user.fullName,
+              avatarUrl: user.profileImageUrl,
+              receiverId: otherUserId,
             ),
           ),
         );
@@ -317,7 +284,7 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
         ),
       );
     } finally {
-      if (mounted) setState(() => _busyRequestIds.remove(request.requestId));
+      if (mounted) setState(() => _busyRequestIds.remove(requestId));
     }
   }
 
@@ -329,17 +296,16 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
   /// forward into a chat.
   Future<void> _respondFromProfile(
     BuildContext profileContext,
-    IncomingChatRequest request, {
+    ChatCircleUser user, {
     required bool accept,
   }) async {
-    if (_busyRequestIds.contains(request.requestId)) return;
-    setState(() => _busyRequestIds.add(request.requestId));
+    final requestId = user.requestId;
+    if (requestId == null || _busyRequestIds.contains(requestId)) return;
+    setState(() => _busyRequestIds.add(requestId));
     final provider = context.read<IntegratedChatProvider>();
     try {
-      await provider.respondToRequest(
-        requestId: request.requestId,
-        accept: accept,
-      );
+      await provider.respondToRequest(requestId: requestId, accept: accept);
+      unawaited(provider.fetchConnectionsOverview());
       if (profileContext.mounted) Navigator.of(profileContext).pop();
     } catch (e) {
       if (profileContext.mounted) {
@@ -352,21 +318,20 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
         );
       }
     } finally {
-      if (mounted) setState(() => _busyRequestIds.remove(request.requestId));
+      if (mounted) setState(() => _busyRequestIds.remove(requestId));
     }
   }
 
   Widget _acceptRejectButton(
     BuildContext profileContext,
-    IncomingChatRequest request,
+    ChatCircleUser user,
     AppColors colors,
   ) {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         InkWell(
-          onTap: () =>
-              _respondFromProfile(profileContext, request, accept: true),
+          onTap: () => _respondFromProfile(profileContext, user, accept: true),
           child: Container(
             padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 20),
             decoration: BoxDecoration(
@@ -384,7 +349,7 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
         const SizedBox(width: 10),
         InkWell(
           onTap: () =>
-              _respondFromProfile(profileContext, request, accept: false),
+              _respondFromProfile(profileContext, user, accept: false),
           child: Container(
             padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 20),
             decoration: BoxDecoration(
@@ -403,53 +368,52 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
     );
   }
 
-  void _openRequestProfile(IncomingChatRequest request) {
+  void _openRequestProfile(ChatCircleUser user) {
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (profileContext) => ConnectionProfileScreen(
           actionButton: _acceptRejectButton(
             profileContext,
-            request,
+            user,
             profileContext.appColors,
           ),
-          userId: request.senderId,
-          anotherUserId: SharedPrefsHelper.getInt(ESharedPreferences.user_id),
+          userId: user.otherUserId,
+          anotherUserId: context.read<IntegratedChatProvider>().currentUserId,
         ),
       ),
     );
   }
 
   Widget _buildReceivedList(IntegratedChatProvider provider, AppColors colors) {
-    if (provider.isLoadingIncomingRequests &&
-        provider.incomingRequests.isEmpty) {
+    if (provider.isLoadingOverview &&
+        provider.overviewReceivedRequests.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
 
-    if (provider.incomingRequests.isEmpty) {
+    final requests = provider.overviewReceivedRequests;
+    if (requests.isEmpty) {
       return Center(
         child: customText(
-          title: 'No pending requests',
+          title: provider.overviewError ?? 'No pending requests',
           color: colors.subTitleColor,
+          textAlign: TextAlign.center,
         ),
       );
     }
 
     return RefreshIndicator(
-      onRefresh: provider.loadIncomingRequests,
+      onRefresh: provider.fetchConnectionsOverview,
       child: ListView.separated(
         padding: const EdgeInsets.symmetric(vertical: 8),
-        itemCount: provider.incomingRequests.length,
+        itemCount: requests.length,
         separatorBuilder: (_, _) => const Divider(height: 1),
         itemBuilder: (context, index) {
-          final request = provider.incomingRequests[index];
-          final busy = _busyRequestIds.contains(request.requestId);
-          final bioLine = _bioLine(
-            profileHeadline: request.profileHeadline,
-            latestExperience: request.latestExperience,
-            latestEducation: request.latestEducation,
-            colors: colors,
-          );
+          final user = requests[index];
+          final busy =
+              user.requestId != null &&
+              _busyRequestIds.contains(user.requestId);
+          final bioLine = _bioLine(user, colors);
 
           return Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -462,7 +426,7 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
                 // fire both this row's onTap AND the button's own onTap
                 // on the same tap.
                 InkWell(
-                  onTap: () => _openRequestProfile(request),
+                  onTap: () => _openRequestProfile(user),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -472,9 +436,9 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
                           alpha: 0.15,
                         ),
                         child: _avatarContent(
-                          profileImageUrl: request.senderProfileImageUrl,
-                          gender: request.gender,
-                          label: request.senderName,
+                          profileImageUrl: user.profileImageUrl,
+                          gender: user.gender,
+                          label: user.fullName,
                           colors: colors,
                           size: 48,
                         ),
@@ -489,16 +453,17 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
                                   MainAxisAlignment.spaceBetween,
                               children: [
                                 customText(
-                                  title: request.senderName,
+                                  title: user.fullName,
                                   fontWeight: FontWeight.bold,
                                   color: colors.headingColor,
                                   fontSize: 14,
                                 ),
-                                customText(
-                                  title: _timeAgo(request.createdAt),
-                                  fontSize: 11,
-                                  color: colors.subTitleColor,
-                                ),
+                                if (user.createdAt != null)
+                                  customText(
+                                    title: _timeAgo(user.createdAt!),
+                                    fontSize: 11,
+                                    color: colors.subTitleColor,
+                                  ),
                               ],
                             ),
                             if (bioLine != null) ...[
@@ -525,7 +490,7 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
                           children: [
                             InkWell(
                               onTap: () {
-                                _respond(request, accept: true);
+                                _respond(user, accept: true);
                               },
                               child: Container(
                                 padding: const EdgeInsets.symmetric(
@@ -547,7 +512,7 @@ class _ChatRequestsScreenState extends State<ChatRequestsScreen>
                             SizedBox(width: 8),
                             InkWell(
                               onTap: () {
-                                _respond(request, accept: false);
+                                _respond(user, accept: false);
                               },
                               child: Container(
                                 padding: const EdgeInsets.symmetric(

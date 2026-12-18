@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:job_circle/global.dart';
 import 'package:job_circle/src/constants/enum.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_connection_models.dart';
+import 'package:job_circle/src/model/integrated_chat/chat_connections_overview_model.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_conversation_model.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_enums.dart';
 import 'package:job_circle/src/model/integrated_chat/chat_label_model.dart';
@@ -1468,6 +1469,56 @@ class IntegratedChatApiService {
           'Could not disconnect. Please try again.';
     } catch (_) {
       errorMessage = 'Could not disconnect. Please try again.';
+    }
+    throw Exception(errorMessage);
+  }
+
+  /// `GET /api/v1/chat/connections/overview` — the unified "Connection /
+  /// Recieved Req / Sent Req" data source, also used by [ChatRequestsScreen]
+  /// and the new-chat contact screen's My Circle tab, so all three read the
+  /// exact same lists + counts instead of each keeping its own partial view.
+  static Future<ConnectionsOverviewResponse> getConnectionsOverview({
+    String tab = 'ALL',
+    String? q,
+    int page = 0,
+    int? size,
+  }) async {
+    final uri = Uri.parse(GlobalConstants.integratedChatConnectionsOverviewUrl)
+        .replace(
+          queryParameters: {
+            'tab': tab,
+            if (q != null && q.isNotEmpty) 'q': q,
+            'page': page.toString(),
+            if (size != null) 'size': size.toString(),
+          },
+        );
+    final response = await _sendWithRefresh(
+      () => http
+          .get(uri, headers: _authHeaders(extra: {'Accept': '*/*'}))
+          .timeout(_kRestTimeout),
+    );
+    if (response.statusCode == 200) {
+      final decoded = _unwrap(response);
+      final data =
+          (decoded['resultData'] ?? decoded['data'] ?? decoded)
+              as Map<String, dynamic>;
+      return ConnectionsOverviewResponse.fromJson(data);
+    }
+    String errorMessage;
+    try {
+      final body = _unwrap(response);
+      final code = body['errorCode']?.toString() ?? body['code']?.toString();
+      errorMessage = switch (code) {
+        'CHAT_VALIDATION_FAILED' =>
+          "That search isn't valid — try a shorter term.",
+        'CHAT_INVALID_PAGE' => 'That page is out of range.',
+        'CHAT_UNAUTHORIZED' => 'Please log in again to see your connections.',
+        _ =>
+          body['message']?.toString() ??
+              'Could not load connections. Please try again.',
+      };
+    } catch (_) {
+      errorMessage = 'Could not load connections. Please try again.';
     }
     throw Exception(errorMessage);
   }

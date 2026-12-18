@@ -324,4 +324,10 @@ class GlobalConstants {
   // Append "<targetUserId>/disconnect" — POST, no body.
   static const integratedChatConnectionsUrl =
       '$_integratedChatBaseUrl/connections';
+
+  // ---- Unified connections overview (Connection / Recieved Req / Sent Req
+  // tabs, and ChatRequestsScreen) ----
+  // GET with query params: tab (ALL|CONNECTIONS|RECEIVED|SENT), q, page, size.
+  static const integratedChatConnectionsOverviewUrl =
+      '$integratedChatConnectionsUrl/overview';
 }

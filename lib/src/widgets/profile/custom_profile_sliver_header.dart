@@ -4,7 +4,6 @@ import 'package:job_circle/global.dart';
 import 'package:job_circle/src/constants/colors.dart';
 import 'package:job_circle/src/provider/job_provider/job_page_provider.dart';
 import 'package:job_circle/src/provider/user_profile/user_profile_provider.dart';
-import 'package:job_circle/src/screen/settings/settings_home_page.dart';
 import 'package:job_circle/src/services/navigation/navigation_services.dart';
 import 'package:job_circle/src/utils/upload_file.dart';
 import 'package:job_circle/src/widgets/custom_network_image.dart';
@@ -14,11 +13,24 @@ import 'package:provider/provider.dart';
 
 /// Collapsing cover-photo header for [UserProfile] — replaces the old plain
 /// [CustomAppBar] + the cover/avatar block that used to live at the top of
-/// [CustomBasicInfoContainer]. Everything below (name, subheadline,
-/// location, connection count, edit icon, and every profile section) stays
-/// exactly where it already was, untouched.
+/// [CustomBasicInfoContainer]. Name + subheadline now live here too (right
+/// under the avatar, collapsing into the pinned mini header) instead of in
+/// the normal scrolling body, so they don't scroll away separately from the
+/// mini copy already shown once collapsed. Location, connection count, and
+/// the edit icon stay in the body, untouched.
 class CustomProfileSliverHeaderDelegate extends SliverPersistentHeaderDelegate {
+  /// Avatar circle's vertical overlap into the cover photo — add to the raw
+  /// cover photo height (plus [nameBlockHeight]) to get the `expandedHeight`
+  /// this delegate needs as its `maxExtent`.
+  static const double avatarOverlap = 40.0;
+
+  /// Extra space reserved below the avatar for the name + subheadline block
+  /// — also required when computing `expandedHeight` from the raw cover
+  /// photo height.
+  static const double nameBlockHeight = 54.0;
+
   final ProfileProvider profileProvider;
+  final double coverHeight;
   final double expandedHeight;
   final double collapsedHeight;
   final double topPadding;
@@ -29,6 +41,7 @@ class CustomProfileSliverHeaderDelegate extends SliverPersistentHeaderDelegate {
 
   CustomProfileSliverHeaderDelegate({
     required this.profileProvider,
+    required this.coverHeight,
     required this.expandedHeight,
     required this.collapsedHeight,
     required this.topPadding,
@@ -147,10 +160,7 @@ class CustomProfileSliverHeaderDelegate extends SliverPersistentHeaderDelegate {
     final collapseRange = (maxExtent - minExtent).clamp(1.0, double.infinity);
     final t = (shrinkOffset / collapseRange).clamp(0.0, 1.0);
     final avatarSize = 90.0;
-    // Must match the `coverOverlap` user_profile.dart adds on top of the
-    // cover height when computing this delegate's `expandedHeight`.
-    final overlap = 40.0;
-    final coverHeight = maxExtent - overlap;
+    final overlap = avatarOverlap;
     final name = profileProvider.profile == null
         ? ''
         : '${profileProvider.profile!.firstName ?? ''} ${profileProvider.profile!.lastName ?? ''}'
@@ -295,6 +305,60 @@ class CustomProfileSliverHeaderDelegate extends SliverPersistentHeaderDelegate {
               ),
             ),
           ),
+          // ---- Name + subheadline, directly under the avatar — collapses
+          // into the pinned mini header below instead of living separately
+          // in the scrolling body. ----
+          Positioned(
+            top: coverHeight - overlap + avatarSize + 8,
+            left: 16,
+            right: 16,
+            child: Opacity(
+              opacity: 1 - t,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Flexible(
+                        child: customText(
+                          title: name,
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                          color: colors.headingColor,
+                          textAlign: TextAlign.center,
+                          maxlines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (profileProvider.profile?.isUserVerified == true)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 5),
+                          child: Image.asset(
+                            CustomAssetUrl.verifyIcon,
+                            height: 18,
+                            color: colors.darkBlue,
+                          ),
+                        ),
+                    ],
+                  ),
+                  if (subtitle.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: customText(
+                        title: subtitle,
+                        fontSize: 13,
+                        fontWeight: FontWeight.normal,
+                        color: colors.headingColor,
+                        textAlign: TextAlign.center,
+                        maxlines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
           // ---- Pinned top bar: Back + Search/Settings (or inline search),
           // with the collapsed mini avatar/name/subtitle fading in as the
           // cover photo scrolls away. ----
@@ -408,18 +472,30 @@ class CustomProfileSliverHeaderDelegate extends SliverPersistentHeaderDelegate {
                       onPressed: onCloseSearch,
                     )
                   else ...[
-                    IconButton(
-                      icon: Icon(Icons.search, color: iconColor),
-                      onPressed: onToggleSearch,
-                    ),
-                    IconButton(
-                      icon: Icon(Icons.settings_outlined, color: iconColor),
+                    /*  InkWell(
+                      onTap: onToggleSearch,
+                      child: CircleAvatar(
+                        radius: 15,
+                        backgroundColor: Colors.black54,
+                        child: Icon(
+                          Icons.search,
+                          color: Colors.white,
+                          size: 18,
+                        ),
+                      ),
+                    ), */
+                    /* IconButton(
+                      icon: CustomNetworkImage(
+                        imageUrl: CustomIconUrl.settingicon,
+                        defaultIcon: Icons.settings_outlined,
+                        color: iconColor,
+                      ),
                       onPressed: () {
                         NavigationService.push(
                           SettingHomePage(profile: profileProvider.profile!),
                         );
                       },
-                    ),
+                    ), */
                   ],
                 ],
               ),

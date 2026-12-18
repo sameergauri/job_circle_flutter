@@ -22,6 +22,15 @@
          status bar. -->
     <style name="UCropTheme" parent="Theme.AppCompat.Light.NoActionBar">
         <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
+        <!-- windowOptOutEdgeToEdgeEnforcement only works up to API 35
+             (Android 15) — Android 16+ (API 36, this app's targetSdk) stops
+             honoring it and forces edge-to-edge regardless, which is why the
+             toolbar icons were still sliding under the status bar on those
+             devices specifically. fitsSystemWindows is the older mechanism
+             that still makes the window pad its root view for the system
+             bars itself, so it keeps working even where the opt-out above
+             no longer does. -->
+        <item name="android:fitsSystemWindows">true</item>
         <item name="android:statusBarColor">@android:color/black</item>
         <item name="android:windowLightStatusBar">false</item>
         <!-- Without an opaque window background, whatever activity sits

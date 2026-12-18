@@ -293,8 +293,9 @@ class _CustomDrawerState extends State<CustomDrawer> {
               dense: true,
               minLeadingWidth: 0.0,
               minVerticalPadding: 5.1,
-              leading: Icon(
-                Icons.settings_outlined,
+              leading: CustomNetworkImage(
+                imageUrl: CustomIconUrl.settingicon,
+                defaultIcon: Icons.settings_outlined,
                 color: colors.subtitleTextColor,
               ),
               title: customText(
@@ -310,7 +311,7 @@ class _CustomDrawerState extends State<CustomDrawer> {
                 widget.onClose();
               },
             ),
-           /*  CustomListTile(
+            /*  CustomListTile(
               contentPadding: EdgeInsets.only(left: 10, right: 10),
               dense: true,
               minLeadingWidth: 0.0,
