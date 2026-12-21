@@ -388,6 +388,7 @@ class CareerPreferenceProvider extends ChangeNotifier {
     _rotational = false;
     _flexible = false;
     _shiftTime = null;
+    _jobPrefEnable = false;
     notifyListeners();
   }
 

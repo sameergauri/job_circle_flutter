@@ -554,27 +554,32 @@ class _ProfileBasicInforEditState extends State<ProfileBasicInforEdit> {
                 return Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    CustomGenderButton(
-                      width: MediaQuery.of(context).size.width / 2.33,
-                      height: 40,
-                      title: "  Male  ",
-                      isSelect: provider.male,
-                      onTap: isVerified
-                          ? () {}
-                          : () {
-                              provider.setGender('male');
-                            },
+                    Expanded(
+                      child: CustomGenderButton(
+                        width: MediaQuery.of(context).size.width / 2.33,
+                        height: 40,
+                        title: "  Male  ",
+                        isSelect: provider.male,
+                        onTap: isVerified
+                            ? () {}
+                            : () {
+                                provider.setGender('male');
+                              },
+                      ),
                     ),
-                    CustomGenderButton(
-                      width: MediaQuery.of(context).size.width / 2.33,
-                      height: 40,
-                      title: "  Female  ",
-                      isSelect: provider.female,
-                      onTap: isVerified
-                          ? () {}
-                          : () {
-                              provider.setGender('female');
-                            },
+                    SizedBox(width: 10),
+                    Expanded(
+                      child: CustomGenderButton(
+                        width: MediaQuery.of(context).size.width / 2.33,
+                        height: 40,
+                        title: "  Female  ",
+                        isSelect: provider.female,
+                        onTap: isVerified
+                            ? () {}
+                            : () {
+                                provider.setGender('female');
+                              },
+                      ),
                     ),
                   ],
                 );

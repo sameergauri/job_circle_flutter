@@ -146,23 +146,28 @@ class _SimpleBasicDetailState extends State<SimpleBasicDetail> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                CustomGenderButton(
-                  width: MediaQuery.of(context).size.width / 2.33,
-                  height: 40,
-                  title: "  Male  ",
-                  isSelect: provider.male,
-                  onTap: () {
-                    provider.setGender('male');
-                  },
+                Expanded(
+                  child: CustomGenderButton(
+                    width: MediaQuery.of(context).size.width / 2.33,
+                    height: 40,
+                    title: "  Male  ",
+                    isSelect: provider.male,
+                    onTap: () {
+                      provider.setGender('male');
+                    },
+                  ),
                 ),
-                CustomGenderButton(
-                  width: MediaQuery.of(context).size.width / 2.33,
-                  height: 40,
-                  title: "  Female  ",
-                  isSelect: provider.female,
-                  onTap: () {
-                    provider.setGender('female');
-                  },
+                SizedBox(width: 10),
+                Expanded(
+                  child: CustomGenderButton(
+                    width: MediaQuery.of(context).size.width / 2.33,
+                    height: 40,
+                    title: "  Female  ",
+                    isSelect: provider.female,
+                    onTap: () {
+                      provider.setGender('female');
+                    },
+                  ),
                 ),
               ],
             ),
@@ -175,23 +180,28 @@ class _SimpleBasicDetailState extends State<SimpleBasicDetail> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                CustomGenderButton(
-                  width: width / 2.33,
-                  height: 40,
-                  onTap: () {
-                    provider.setUndergraduate(true);
-                  },
-                  title: "Under - Graduate",
-                  isSelect: provider.undergraduate,
+                Expanded(
+                  child: CustomGenderButton(
+                    width: width / 2.33,
+                    height: 40,
+                    onTap: () {
+                      provider.setUndergraduate(true);
+                    },
+                    title: "Under - Graduate",
+                    isSelect: provider.undergraduate,
+                  ),
                 ),
-                CustomGenderButton(
-                  width: width / 2.33,
-                  height: 40,
-                  onTap: () {
-                    provider.setGraduate(true);
-                  },
-                  title: "Graduate & Above",
-                  isSelect: provider.graduate,
+                SizedBox(width: 10),
+                Expanded(
+                  child: CustomGenderButton(
+                    width: width / 2.33,
+                    height: 40,
+                    onTap: () {
+                      provider.setGraduate(true);
+                    },
+                    title: "Graduate & Above",
+                    isSelect: provider.graduate,
+                  ),
                 ),
               ],
             ),
@@ -204,23 +214,28 @@ class _SimpleBasicDetailState extends State<SimpleBasicDetail> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                CustomGenderButton(
-                  width: width / 2.33,
-                  height: 40,
-                  onTap: () {
-                    provider.setFresher(true);
-                  },
-                  title: "Fresher",
-                  isSelect: provider.fresher,
+                Expanded(
+                  child: CustomGenderButton(
+                    width: width / 2.33,
+                    height: 40,
+                    onTap: () {
+                      provider.setFresher(true);
+                    },
+                    title: "Fresher",
+                    isSelect: provider.fresher,
+                  ),
                 ),
-                CustomGenderButton(
-                  width: width / 2.33,
-                  height: 40,
-                  onTap: () {
-                    provider.setExperienceStatus(true);
-                  },
-                  title: "Experience",
-                  isSelect: provider.experience,
+                SizedBox(width: 10),
+                Expanded(
+                  child: CustomGenderButton(
+                    width: width / 2.33,
+                    height: 40,
+                    onTap: () {
+                      provider.setExperienceStatus(true);
+                    },
+                    title: "Experience",
+                    isSelect: provider.experience,
+                  ),
                 ),
               ],
             ),

@@ -286,12 +286,18 @@ class RecomputeDebugJob {
   final int jobId;
   final RecomputeDebugJobDetail? job;
   final List<RecomputeDebugHardFilter> hardFilters;
+  final String? seniority;
+  final RecomputeDebugScoring? scoring;
+  final String? ai;
   final RecomputeDebugResult? result;
 
   RecomputeDebugJob({
     required this.jobId,
     this.job,
     required this.hardFilters,
+    this.seniority,
+    this.scoring,
+    this.ai,
     this.result,
   });
 
@@ -308,12 +314,87 @@ class RecomputeDebugJob {
           (x) => RecomputeDebugHardFilter.fromJson(x),
         ),
       ),
+      seniority: json['seniority']?.toString(),
+      scoring: json['scoring'] is Map
+          ? RecomputeDebugScoring.fromJson(
+              json['scoring'] as Map<String, dynamic>,
+            )
+          : null,
+      ai: json['ai']?.toString(),
       result: json['result'] != null
           ? RecomputeDebugResult.fromJson(
               json['result'] as Map<String, dynamic>,
             )
           : null,
     );
+  }
+}
+
+/// The `scoring` block of a per-job debug entry — the weighted-components
+/// breakdown that explains exactly how [structuredScore] (the same number
+/// shown as the match %) was built up.
+class RecomputeDebugScoring {
+  final String track;
+  final List<RecomputeDebugScoreComponent> components;
+  final double structuredScore;
+
+  RecomputeDebugScoring({
+    required this.track,
+    required this.components,
+    required this.structuredScore,
+  });
+
+  factory RecomputeDebugScoring.fromJson(Map<String, dynamic> json) {
+    return RecomputeDebugScoring(
+      track: json['track']?.toString() ?? '',
+      components: List<RecomputeDebugScoreComponent>.from(
+        (json['components'] as List? ?? []).map(
+          (x) =>
+              RecomputeDebugScoreComponent.fromJson(x as Map<String, dynamic>),
+        ),
+      ),
+      structuredScore: (json['structuredScore'] as num?)?.toDouble() ?? 0,
+    );
+  }
+}
+
+/// One weighted component of the score (Skills, FunctionalArea, Role,
+/// Industry, WorkMode, EmpType, Shift, Salary, ...). [candidateSide]/
+/// [jobSide] come back as a plain string, a list, or null depending on the
+/// component — use [describe] to render whichever shape shows up.
+class RecomputeDebugScoreComponent {
+  final String component;
+  final int weight;
+  final dynamic candidateSide;
+  final dynamic jobSide;
+  final String result;
+  final double points;
+
+  RecomputeDebugScoreComponent({
+    required this.component,
+    required this.weight,
+    this.candidateSide,
+    this.jobSide,
+    required this.result,
+    required this.points,
+  });
+
+  factory RecomputeDebugScoreComponent.fromJson(Map<String, dynamic> json) {
+    return RecomputeDebugScoreComponent(
+      component: json['component']?.toString() ?? '',
+      weight: (json['weight'] as num?)?.toInt() ?? 0,
+      candidateSide: json['candidateSide'],
+      jobSide: json['jobSide'],
+      result: json['result']?.toString() ?? '',
+      points: (json['points'] as num?)?.toDouble() ?? 0,
+    );
+  }
+
+  static String describe(dynamic value) {
+    if (value == null) return '—';
+    if (value is List) return value.isEmpty ? '—' : value.join(', ');
+    final text = value.toString().trim();
+    return text.isEmpty ? '—' : text;
   }
 }
 

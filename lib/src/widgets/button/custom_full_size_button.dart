@@ -72,7 +72,7 @@ class CustomToggleButton extends StatelessWidget {
     this.selectedColor,
     this.selectedBorderColor,
     this.titleColor,
-    this.rightPaddingDissable
+    this.rightPaddingDissable,
   });
 
   @override
@@ -84,7 +84,9 @@ class CustomToggleButton extends StatelessWidget {
         onTap: onTap,
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 12),
-          margin: rightPaddingDissable!=null&&rightPaddingDissable==true?EdgeInsets.only(top: 5, bottom: 5,): EdgeInsets.only(top: 5, bottom: 5, right: 10),
+          margin: rightPaddingDissable != null && rightPaddingDissable == true
+              ? EdgeInsets.only(top: 5, bottom: 5)
+              : EdgeInsets.only(top: 5, bottom: 5, right: 10),
           decoration: BoxDecoration(
             color: isSelect
                 ? (selectedColor ?? colors.selectedTabColor!)
@@ -144,7 +146,7 @@ class CustomGenderButton extends StatelessWidget {
           height: height,
           width: width,
           padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 12),
-          margin: const EdgeInsets.only(top: 5, bottom: 5, right: 10),
+          margin: const EdgeInsets.only(top: 5, bottom: 5),
           decoration: BoxDecoration(
             color: isSelect
                 ? colors.selectedTabColor!

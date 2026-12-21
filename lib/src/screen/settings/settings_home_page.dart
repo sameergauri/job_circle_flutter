@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:job_circle/src/constants/colors.dart';
 import 'package:job_circle/src/model/user_profile/user_model.dart';
+import 'package:job_circle/src/provider/career_preference_provider.dart';
 import 'package:job_circle/src/provider/user_profile/user_profile_provider.dart';
 import 'package:job_circle/src/screen/business_page/business_home_page.dart';
 import 'package:job_circle/src/screen/digi_locker/digilocker_one.dart';
@@ -324,6 +325,9 @@ class SettingHomePage extends StatelessWidget {
                 // final client = StreamChat.of(context).client;
                 // 1. Disconnect Stream
                 // await client.disconnectUser();
+                // Reset "Looking for Job" toggle so the next account that
+                // logs in on this device doesn't inherit this one's state.
+                context.read<CareerPreferenceProvider>().clearAll();
                 SharedPrefsHelper.clearAllPreferences();
                 await CacheClearAppVersionService.clearCache();
                 NavigationService.pushAndRemoveUntil(LoginPage());

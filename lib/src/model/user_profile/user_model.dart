@@ -23,6 +23,7 @@ class ProfileModel {
   String? resume;
   bool? isActive;
   String? experience;
+  int? first_time_experiecne_level;
   dynamic education;
   String? linkdlnUrl;
   String? profileRole;
@@ -75,6 +76,7 @@ class ProfileModel {
     this.connectionCount,
     this.mutualConnectionCount,
     this.coverPhotoUrl,
+    this.first_time_experiecne_level
   });
 
   factory ProfileModel.fromJson(Map<String, dynamic> json) => ProfileModel(
@@ -146,7 +148,8 @@ class ProfileModel {
     isUserVerified: json['isUserVerified'],
     connectionCount: json['connectionCount'],
     mutualConnectionCount: json['mutualConnectionCount'],
-    coverPhotoUrl: json['coverPhotoUrl']
+    coverPhotoUrl: json['coverPhotoUrl'],
+    first_time_experiecne_level: json['first_time_experiecne_level']
   );
 
   Map<String, dynamic> toJson() => {
@@ -205,6 +208,7 @@ class ProfileModel {
     "connectionCount": connectionCount,
     "mutualConnectionCount": mutualConnectionCount,
     "coverPhotoUrl": coverPhotoUrl,
+    'first_time_experiecne_level': first_time_experiecne_level
   };
 }
 

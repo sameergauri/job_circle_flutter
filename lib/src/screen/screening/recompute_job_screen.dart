@@ -987,9 +987,16 @@ class _RecomputeJobsScreenState extends State<RecomputeJobsScreen> {
     );
   }
 
+  /// Per-job debug card — an [ExpansionTile] (same collapsible pattern as
+  /// [_buildCandidateSnapshot]) so that with multiple job ids in one debug
+  /// run, each job can be collapsed independently while you focus on one.
+  /// Starts expanded so nothing that used to always show here disappears
+  /// by default; the score/status preview in the subtitle stays visible
+  /// even when collapsed.
   Widget _buildDebugJobCard(RecomputeDebugJob debugJob) {
     final job = debugJob.job;
     final result = debugJob.result;
+    final scoring = debugJob.scoring;
     final isDropped = (result?.status ?? '').toUpperCase() == 'DROPPED';
     final statusColor = isDropped
         ? const Color(0xFFDC2626)
@@ -999,10 +1006,315 @@ class _RecomputeJobsScreenState extends State<RecomputeJobsScreen> {
         : const Color(0xFFDCFCE7);
 
     return Container(
-      padding: const EdgeInsets.all(16),
+      width: double.infinity,
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          initiallyExpanded: true,
+          tilePadding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          leading: Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: const Color(0xFFEEF2FF),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: const Icon(
+              Icons.work_outline_rounded,
+              size: 18,
+              color: Color(0xFF4F46E5),
+            ),
+          ),
+          title: customText(
+            title: (job != null && job.roleName.isNotEmpty)
+                ? job.roleName
+                : 'Job #${debugJob.jobId}',
+            fontSize: 14,
+            fontWeight: FontWeight.bold,
+            color: const Color(0xFF0F172A),
+          ),
+          subtitle: Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                customText(
+                  title: job != null
+                      ? 'Job #${debugJob.jobId} • ${job.functionalArea} • ${job.industry}'
+                      : 'Job #${debugJob.jobId}',
+                  fontSize: 11,
+                  color: const Color(0xFF64748B),
+                ),
+                if (result != null) ...[
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      Icon(
+                        isDropped
+                            ? Icons.block_rounded
+                            : Icons.verified_rounded,
+                        size: 13,
+                        color: statusColor,
+                      ),
+                      const SizedBox(width: 4),
+                      customText(
+                        title: result.status,
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                        color: statusColor,
+                      ),
+                      if (scoring != null) ...[
+                        const SizedBox(width: 8),
+                        customText(
+                          title: '${scoring.structuredScore.round()}%',
+                          fontSize: 11,
+                          fontWeight: FontWeight.w900,
+                          color: const Color(0xFF4F46E5),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+          children: [
+            if (job != null) ...[
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  _debugChip(job.workMode),
+                  _debugChip(job.levelOfHiring),
+                  _debugChip(job.experienceRequired),
+                  if (job.locationNames.isNotEmpty)
+                    _debugChip(job.locationNames.join(', ')),
+                ],
+              ),
+              const SizedBox(height: 12),
+            ],
+            const Divider(height: 1),
+            const SizedBox(height: 12),
+
+            // Hard filters
+            if (debugJob.hardFilters.isNotEmpty) ...[
+              const customText(
+                title: 'Hard Filters',
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+                color: Color(0xFF475569),
+              ),
+              const SizedBox(height: 6),
+              ...debugJob.hardFilters.map(
+                (f) => Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        f.passed
+                            ? Icons.check_circle_rounded
+                            : Icons.cancel_rounded,
+                        size: 15,
+                        color: f.passed
+                            ? const Color(0xFF16A34A)
+                            : const Color(0xFFDC2626),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            customText(
+                              title: f.filter,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: const Color(0xFF1E293B),
+                            ),
+                            customText(
+                              title: f.rule,
+                              fontSize: 10,
+                              color: const Color(0xFF64748B),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+            ],
+
+            // Seniority / AI notes
+            if (debugJob.seniority != null &&
+                debugJob.seniority!.isNotEmpty) ...[
+              _buildInfoLine('Seniority', debugJob.seniority!),
+              const SizedBox(height: 8),
+            ],
+            if (debugJob.ai != null && debugJob.ai!.isNotEmpty) ...[
+              _buildInfoLine('AI', debugJob.ai!),
+              const SizedBox(height: 12),
+            ],
+
+            // Score Breakdown — exactly how the overall match % was built
+            // up, component by component.
+            if (scoring != null) _buildScoringBreakdown(scoring),
+
+            // Result banner
+            if (result != null)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: statusBg,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          isDropped
+                              ? Icons.block_rounded
+                              : Icons.verified_rounded,
+                          size: 16,
+                          color: statusColor,
+                        ),
+                        const SizedBox(width: 6),
+                        customText(
+                          title: result.status,
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: statusColor,
+                        ),
+                        if (result.droppedAt != null) ...[
+                          const SizedBox(width: 6),
+                          customText(
+                            title: '@ ${result.droppedAt}',
+                            fontSize: 10,
+                            color: statusColor,
+                          ),
+                        ],
+                      ],
+                    ),
+                    if (result.reason != null &&
+                        result.reason!.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      customText(
+                        title: result.reason!,
+                        fontSize: 11,
+                        color: statusColor,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildInfoLine(String label, String value) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        customText(
+          title: '$label: ',
+          fontSize: 11,
+          fontWeight: FontWeight.bold,
+          color: const Color(0xFF475569),
+        ),
+        Expanded(
+          child: customText(
+            title: value,
+            fontSize: 11,
+            color: const Color(0xFF1E293B),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Every weighted component that went into [scoring.structuredScore] —
+  /// name, weight, points actually earned (with a proportional bar), the
+  /// backend's own one-line reason, and both sides of the comparison —
+  /// so the overall % is fully traceable instead of just being a number.
+  Widget _buildScoringBreakdown(RecomputeDebugScoring scoring) {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const customText(
+                title: 'Score Breakdown',
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                color: Color(0xFF1E293B),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 3,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEEF2FF),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: customText(
+                  title: 'Total: ${scoring.structuredScore.round()}%',
+                  fontSize: 11,
+                  fontWeight: FontWeight.w900,
+                  color: const Color(0xFF4F46E5),
+                ),
+              ),
+            ],
+          ),
+          if (scoring.track.isNotEmpty) ...[
+            const SizedBox(height: 2),
+            customText(
+              title: scoring.track,
+              fontSize: 10,
+              color: const Color(0xFF94A3B8),
+            ),
+          ],
+          const SizedBox(height: 10),
+          ...scoring.components.map(_buildScoreComponentRow),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildScoreComponentRow(RecomputeDebugScoreComponent c) {
+    final ratio = c.weight > 0 ? (c.points / c.weight).clamp(0.0, 1.0) : 0.0;
+    final Color barColor = ratio >= 0.99
+        ? const Color(0xFF16A34A)
+        : ratio > 0
+        ? const Color(0xFFD97706)
+        : const Color(0xFFCBD5E1);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(8),
         border: Border.all(color: const Color(0xFFE2E8F0)),
       ),
       child: Column(
@@ -1012,163 +1324,49 @@ class _RecomputeJobsScreenState extends State<RecomputeJobsScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    customText(
-                      title: (job != null && job.roleName.isNotEmpty)
-                          ? job.roleName
-                          : 'Job #${debugJob.jobId}',
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                      color: const Color(0xFF0F172A),
-                    ),
-                    customText(
-                      title: job != null
-                          ? 'Job #${debugJob.jobId} • ${job.functionalArea} • ${job.industry}'
-                          : 'Job #${debugJob.jobId}',
-                      fontSize: 11,
-                      color: const Color(0xFF64748B),
-                    ),
-                  ],
+                child: customText(
+                  title: '${c.component} (weight ${c.weight})',
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: const Color(0xFF1E293B),
                 ),
               ),
-              if (job != null)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF1F5F9),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: customText(
-                    title: job.jobStatus,
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
-                    color: const Color(0xFF475569),
-                  ),
-                ),
+              customText(
+                title:
+                    '${c.points % 1 == 0 ? c.points.toStringAsFixed(0) : c.points.toStringAsFixed(1)} / ${c.weight} pts',
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+                color: barColor,
+              ),
             ],
           ),
-          if (job != null) ...[
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                _debugChip(job.workMode),
-                _debugChip(job.levelOfHiring),
-                _debugChip(job.experienceRequired),
-                if (job.locationNames.isNotEmpty)
-                  _debugChip(job.locationNames.join(', ')),
-              ],
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: ratio,
+              minHeight: 6,
+              backgroundColor: const Color(0xFFE2E8F0),
+              valueColor: AlwaysStoppedAnimation<Color>(barColor),
             ),
-          ],
-          const SizedBox(height: 12),
-          const Divider(height: 1),
-          const SizedBox(height: 12),
-
-          // Hard filters
-          if (debugJob.hardFilters.isNotEmpty) ...[
-            const customText(
-              title: 'Hard Filters',
-              fontSize: 11,
-              fontWeight: FontWeight.bold,
-              color: Color(0xFF475569),
-            ),
-            const SizedBox(height: 6),
-            ...debugJob.hardFilters.map(
-              (f) => Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(
-                      f.passed
-                          ? Icons.check_circle_rounded
-                          : Icons.cancel_rounded,
-                      size: 15,
-                      color: f.passed
-                          ? const Color(0xFF16A34A)
-                          : const Color(0xFFDC2626),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          customText(
-                            title: f.filter,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: const Color(0xFF1E293B),
-                          ),
-                          customText(
-                            title: f.rule,
-                            fontSize: 10,
-                            color: const Color(0xFF64748B),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 6),
-          ],
-
-          // Result banner
-          if (result != null)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: statusBg,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(
-                        isDropped
-                            ? Icons.block_rounded
-                            : Icons.verified_rounded,
-                        size: 16,
-                        color: statusColor,
-                      ),
-                      const SizedBox(width: 6),
-                      customText(
-                        title: result.status,
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: statusColor,
-                      ),
-                      if (result.droppedAt != null) ...[
-                        const SizedBox(width: 6),
-                        customText(
-                          title: '@ ${result.droppedAt}',
-                          fontSize: 10,
-                          color: statusColor,
-                        ),
-                      ],
-                    ],
-                  ),
-                  if (result.reason != null && result.reason!.isNotEmpty) ...[
-                    const SizedBox(height: 4),
-                    customText(
-                      title: result.reason!,
-                      fontSize: 11,
-                      color: statusColor,
-                    ),
-                  ],
-                ],
-              ),
-            ),
+          ),
+          const SizedBox(height: 6),
+          customText(
+            title: c.result,
+            fontSize: 10,
+            color: const Color(0xFF64748B),
+          ),
+          const SizedBox(height: 4),
+          customText(
+            title: 'Candidate: ${RecomputeDebugScoreComponent.describe(c.candidateSide)}',
+            fontSize: 10,
+            color: const Color(0xFF94A3B8),
+          ),
+          customText(
+            title: 'Job: ${RecomputeDebugScoreComponent.describe(c.jobSide)}',
+            fontSize: 10,
+            color: const Color(0xFF94A3B8),
+          ),
         ],
       ),
     );

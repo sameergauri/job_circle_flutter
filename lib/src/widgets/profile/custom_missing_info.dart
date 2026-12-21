@@ -18,6 +18,7 @@ import 'package:job_circle/src/widgets/custom_row.dart';
 import 'package:job_circle/src/widgets/profile/profile_edit.dart/profile_award_edit.dart';
 import 'package:job_circle/src/widgets/profile/profile_edit.dart/profile_certificate_edit.dart';
 import 'package:job_circle/src/widgets/profile/profile_edit.dart/profile_education_edit.dart';
+import 'package:job_circle/src/widgets/profile/profile_edit.dart/profile_experience_edit.dart';
 import 'package:job_circle/src/widgets/profile/profile_edit.dart/profile_project_edit.dart';
 import 'package:job_circle/src/widgets/profile/profile_edit.dart/profile_skills_edit.dart';
 import 'package:job_circle/src/widgets/profile/profile_edit.dart/profile_summary_edit.dart';
@@ -155,9 +156,7 @@ class _CustomMissingInfoContainerState
           description: "Skills that showcase your expertise",
           buttonText: "+ Add Skill",
           onPressed: () {
-            NavigationService.push(ProfileAddSkill(
-              skills: [],
-            ));
+            NavigationService.push(ProfileAddSkill(skills: []));
           },
         ),
       );
@@ -180,7 +179,24 @@ class _CustomMissingInfoContainerState
       );
     }
 
-    /// ---------------- Education ----------------
+    /// ---------------- Experience ----------------
+    if (profileData.experiences!.isEmpty) {
+      cards.add(
+        CustomFieldBlock(
+          description: "Showcase your experience",
+          buttonText: "+ Add Experience",
+          onPressed: () {
+            widget.provider.clearExperienceForm();
+            widget.provider.setShowExperienceForm(true);
+            NavigationService.push(
+              ProfileExperienceEdit(fromEditOrAdd: FromEditOrAdd.add),
+            );
+          },
+        ),
+      );
+    }
+
+ /*    /// ---------------- Education ----------------
     if (profileData.educationDetails!.isEmpty) {
       cards.add(
         CustomFieldBlock(
@@ -196,7 +212,7 @@ class _CustomMissingInfoContainerState
         ),
       );
     }
-
+ */
     /// ---------------- Projects ----------------
     if (profileData.projects!.isEmpty) {
       cards.add(
@@ -429,8 +445,6 @@ class _CustomMissingInfoContainerState
     );
   }
 }
-
-
 
 /* // ignore_for_file: unused_field, use_build_context_synchronously
 // ignore_for_file: todo

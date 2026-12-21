@@ -101,6 +101,26 @@ class _UserProfileState extends State<UserProfile> {
         final profileData = provider.profile ?? ProfileModel();
         final hasError = provider.profile == null;
 
+        // Whether the Experience section (card + "Add Experience" prompt)
+        // should be shown at all.
+        // - Once the user has actually added at least one experience entry,
+        //   the existing `experience` text field alone decides this (and
+        //   everything else about what's displayed), same as before.
+        // - Until then (new user, nothing added yet), fall back to
+        //   `first_time_experiecne_level` from signup: 0 = Fresher (hide),
+        //   1 = Experienced (show, so the "Add Experience" prompt appears).
+        //   If that field is missing, keep the previous `experience`-based
+        //   behavior as a safe default.
+        final bool hasAddedExperience =
+            profileData.experiences?.isNotEmpty ?? false;
+        final bool showExperienceSection = hasAddedExperience
+            ? profileData.experience?.trim().toLowerCase() != 'fresher'
+            : switch (profileData.first_time_experiecne_level) {
+                0 => false,
+                1 => true,
+                _ => profileData.experience?.trim().toLowerCase() != 'fresher',
+              };
+
         if (hasError) {
           return Scaffold(
             backgroundColor: colors.bgColor,
@@ -222,14 +242,16 @@ class _UserProfileState extends State<UserProfile> {
                               thickness: 6,
                             ),
                           ),
-                        CustomExperienceContainer(profileProvider: provider),
-                        Padding(
-                          padding: const EdgeInsets.only(top: 10),
-                          child: Divider(
-                            color: colors.bottomsheerCard1Color,
-                            thickness: 6,
+                        if (showExperienceSection) ...[
+                          CustomExperienceContainer(profileProvider: provider),
+                          Padding(
+                            padding: const EdgeInsets.only(top: 10),
+                            child: Divider(
+                              color: colors.bottomsheerCard1Color,
+                              thickness: 6,
+                            ),
                           ),
-                        ),
+                        ],
                         CustomEducationContainer(provider: provider),
                         if (profileData.certifications != null &&
                             profileData.certifications != "" &&

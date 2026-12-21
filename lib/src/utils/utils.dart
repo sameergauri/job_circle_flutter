@@ -171,6 +171,10 @@ class Utils {
     } else if (from == "otp") {
       // ✅ OTP validation logic
       if (isNew) {
+        // New signup: force "Looking for Job" toggle off by default so it
+        // doesn't inherit an enabled state left over from a previous
+        // account's session on this device.
+        context.read<CareerPreferenceProvider>().updateJobPrefEnable(false);
         // TODO: Filhal isko hatadiya gaya hai because of lanthy process.
         // NavigationService.pushAndRemoveUntil(ResumeParsePage());
          NavigationService.pushAndRemoveUntil(SimpleBasicDetail());
