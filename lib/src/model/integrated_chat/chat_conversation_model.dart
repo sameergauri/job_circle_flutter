@@ -58,6 +58,28 @@ class ChatConversation {
   final bool canSendMessage;
   final bool canViewProfile;
 
+  /// Unknown/unavailable peer handling (`FLUTTER_UNKNOWN_USER_CONTRACT`) —
+  /// all null for GROUP conversations, and for DIRECT ones from older
+  /// payloads that don't send this block yet.
+  ///
+  /// [peerExists]: false only when the `users` row backing the other side
+  /// is missing entirely. [peerActive]: true only when
+  /// [peerAccountStatus] == "ACTIVE"; null (not false) means the backend
+  /// didn't say — [isDirectUnavailable] deliberately treats that as
+  /// "available" rather than guessing unavailable.
+  final bool? peerExists;
+  final bool? peerActive;
+  final String? peerAccountStatus; // ACTIVE | DELETED | BLOCKED | INACTIVE
+  final String? unavailableReason;
+
+  /// Top-level mirrors of the other side's name/photo for a DIRECT chat,
+  /// present once the backend ships this contract — preferred over the
+  /// participant-derived value only when the peer is unavailable (see
+  /// [displayTitle]/[displayAvatar]), so an already-working active-user
+  /// chat keeps reading from the participant list exactly as before.
+  final String? otherUserName;
+  final String? otherUserProfileImageUrl;
+
   ChatConversation({
     required this.id,
     required this.conversationType,
@@ -85,7 +107,20 @@ class ChatConversation {
     this.disconnectedAt,
     this.canSendMessage = true,
     this.canViewProfile = true,
+    this.peerExists,
+    this.peerActive,
+    this.peerAccountStatus,
+    this.unavailableReason,
+    this.otherUserName,
+    this.otherUserProfileImageUrl,
   });
+
+  /// True only for a DIRECT conversation whose other side is confirmed
+  /// unavailable (`peerActive == false`) — a missing/null [peerActive]
+  /// (older payloads, or GROUP chats where it's always null) is never
+  /// treated as unavailable.
+  bool get isDirectUnavailable =>
+      conversationType == ConversationType.direct && peerActive == false;
 
   factory ChatConversation.fromJson(Map<String, dynamic> json) {
     return ChatConversation(
@@ -130,6 +165,12 @@ class ChatConversation {
       canViewProfile: json['canViewProfile'] == null
           ? true
           : json['canViewProfile'] == true,
+      peerExists: json['peerExists'] is bool ? json['peerExists'] as bool : null,
+      peerActive: json['peerActive'] is bool ? json['peerActive'] as bool : null,
+      peerAccountStatus: json['peerAccountStatus']?.toString(),
+      unavailableReason: json['unavailableReason']?.toString(),
+      otherUserName: json['otherUserName']?.toString(),
+      otherUserProfileImageUrl: cleanNullableUrl(json['otherUserProfileImageUrl']),
     );
   }
 
@@ -148,11 +189,15 @@ class ChatConversation {
     if (conversationType == ConversationType.group) {
       return (title == null || title!.isEmpty) ? 'Group Chat' : title!;
     }
+    if (isDirectUnavailable) return otherUserName ?? 'Unknown User';
     return otherParticipant(currentUserId)?.name ?? 'Unknown';
   }
 
   String? displayAvatar(int currentUserId) {
     if (conversationType == ConversationType.group) return null;
+    // Never show a real (possibly stale) photo for an unavailable peer —
+    // render the neutral placeholder [ChatAvatar] falls back to instead.
+    if (isDirectUnavailable) return null;
     return otherParticipant(currentUserId)?.profileImageUrl;
   }
 
@@ -162,6 +207,9 @@ class ChatConversation {
   /// sends it) and falls back to the matching participant's own gender.
   String? displayGender(int currentUserId) {
     if (conversationType == ConversationType.group) return null;
+    // No gender-based fallback icon either for an unavailable peer — only
+    // the neutral placeholder.
+    if (isDirectUnavailable) return null;
     return otherUserGender ?? otherParticipant(currentUserId)?.gender;
   }
 
@@ -240,6 +288,12 @@ class ChatConversation {
       disconnectedAt: disconnectedAt ?? this.disconnectedAt,
       canSendMessage: canSendMessage ?? this.canSendMessage,
       canViewProfile: canViewProfile ?? this.canViewProfile,
+      peerExists: peerExists,
+      peerActive: peerActive,
+      peerAccountStatus: peerAccountStatus,
+      unavailableReason: unavailableReason,
+      otherUserName: otherUserName,
+      otherUserProfileImageUrl: otherUserProfileImageUrl,
     );
   }
 }

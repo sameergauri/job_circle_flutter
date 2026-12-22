@@ -7,6 +7,7 @@ import 'package:flutter_typeahead/flutter_typeahead.dart';
 import 'package:http/http.dart' as http;
 import 'package:job_circle/global.dart';
 import 'package:job_circle/src/constants/colors.dart';
+import 'package:job_circle/src/constants/custom_snackbar.dart';
 import 'package:job_circle/src/constants/enum.dart';
 import 'package:job_circle/src/widgets/button/custom_full_size_button.dart';
 import 'package:job_circle/src/widgets/text/custom_text.dart';
@@ -21,6 +22,9 @@ class CustomTextFieldForCareerPreference extends StatefulWidget {
   final List<String> initialList; // New parameter for initial skills
   final Function(List<String>)
   onListChnaged; // Callback to return selected skills
+  final int? maxSelection; // Optional cap on how many items can be added
+  final String?
+  maxSelectionMessage; // Shown when maxSelection is reached and tried further
 
   const CustomTextFieldForCareerPreference({
     super.key,
@@ -31,6 +35,8 @@ class CustomTextFieldForCareerPreference extends StatefulWidget {
     required this.name,
     required this.initialList,
     required this.onListChnaged,
+    this.maxSelection,
+    this.maxSelectionMessage,
   });
 
   @override
@@ -92,6 +98,8 @@ class _CustomTextFieldForCareerPreferenceState
             ? GlobalConstants.getWorkMode
             : name == PrefTextFieldType.ShiftTime
             ? GlobalConstants.getShiftTime
+            : name == PrefTextFieldType.FunctionalArea
+            ? GlobalConstants.getFunctionalArea
             : "",
       ),
     );
@@ -129,17 +137,28 @@ class _CustomTextFieldForCareerPreferenceState
 
   void addItem(String item) {
     final normalizedList = item.trim();
-    if (normalizedList.isNotEmpty &&
-        !selectedList.any(
+    if (normalizedList.isEmpty ||
+        selectedList.any(
           (s) => s.toLowerCase() == normalizedList.toLowerCase(),
         )) {
-      setState(() {
-        selectedList.add(normalizedList);
-        suggestionSelected = true;
-        widget.controller.clear();
-      });
-      widget.onListChnaged(selectedList); // Notify parent of updated skills
+      return;
     }
+    if (widget.maxSelection != null &&
+        selectedList.length >= widget.maxSelection!) {
+      widget.controller.clear();
+      CustomSnackbar.show(
+        widget.maxSelectionMessage ??
+            'You can select a maximum of ${widget.maxSelection} items.',
+        true,
+      );
+      return;
+    }
+    setState(() {
+      selectedList.add(normalizedList);
+      suggestionSelected = true;
+      widget.controller.clear();
+    });
+    widget.onListChnaged(selectedList); // Notify parent of updated skills
   }
 
   void removeItem(String item) {

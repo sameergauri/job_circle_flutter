@@ -21,6 +21,18 @@ class ChatParticipant {
   final bool? online;
   final DateTime? lastSeenAt;
 
+  /// Unknown/unavailable user handling (`FLUTTER_UNKNOWN_USER_CONTRACT`) —
+  /// [available] mirrors the conversation-level `peerActive` for this
+  /// specific participant, and [accountStatus] is "ACTIVE" | "DELETED" |
+  /// "BLOCKED" | "INACTIVE". Both null on older payloads that don't send
+  /// this block yet. Not currently used to drive display on its own (the
+  /// conversation-level fields already do, via [ChatConversation
+  /// .isDirectUnavailable]) — parsed and preserved here purely so this
+  /// finer-grained, per-participant info survives round-trips for any
+  /// future/GROUP-chat use.
+  final bool? available;
+  final String? accountStatus;
+
   ChatParticipant({
     required this.userId,
     required this.name,
@@ -31,6 +43,8 @@ class ChatParticipant {
     this.online,
     this.lastSeenAt,
     this.gender,
+    this.available,
+    this.accountStatus,
   });
 
   factory ChatParticipant.fromJson(Map<String, dynamic> json) {
@@ -44,6 +58,8 @@ class ChatParticipant {
       online: json['online'] is bool ? json['online'] as bool : null,
       lastSeenAt: parseUtcTimestamp(json['lastSeenAt']),
       gender: json['gender']?.toString(),
+      available: json['available'] is bool ? json['available'] as bool : null,
+      accountStatus: json['accountStatus']?.toString(),
     );
   }
 
@@ -57,6 +73,8 @@ class ChatParticipant {
     'online': online,
     'lastSeenAt': lastSeenAt?.toIso8601String(),
     'gender': gender,
+    'available': available,
+    'accountStatus': accountStatus,
   };
 
   ChatParticipant copyWith({int? unreadCount, int? lastReadMessageId}) {
@@ -70,6 +88,8 @@ class ChatParticipant {
       online: online,
       lastSeenAt: lastSeenAt,
       gender: gender,
+      available: available,
+      accountStatus: accountStatus,
     );
   }
 }

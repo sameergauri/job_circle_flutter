@@ -1145,9 +1145,34 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
         message,
       );
       _applyIncomingMessage(confirmed);
+    } on ChatUserUnavailableException catch (e) {
+      // The other side's account was deleted/blocked/deactivated since this
+      // conversation was opened — keep the failed bubble (never wipe
+      // history) and flip the cached conversation to the same
+      // locked/no-profile state a disconnect already shows, instead of
+      // leaving it looking like any other transient send failure.
+      _markFailed(message.conversationId, message.clientMessageId);
+      _applyUserUnavailable(message.conversationId, e.message);
     } catch (_) {
       _markFailed(message.conversationId, message.clientMessageId);
     }
+  }
+
+  /// Flips a cached conversation to the unavailable/locked state a
+  /// `CHAT_USER_UNAVAILABLE` error (REST or STOMP) reports — same
+  /// `canSendMessage`/`canViewProfile`/`connectionStatusMessage` fields the
+  /// existing disconnect banner already renders, so no separate UI path is
+  /// needed. No-ops if the conversation isn't cached (nothing to patch);
+  /// `notifyListeners()` only, no `BuildContext`.
+  void _applyUserUnavailable(int conversationId, String reason) {
+    final index = _conversations.indexWhere((c) => c.id == conversationId);
+    if (index == -1) return;
+    _conversations[index] = _conversations[index].copyWith(
+      canSendMessage: false,
+      canViewProfile: false,
+      connectionStatusMessage: reason,
+    );
+    notifyListeners();
   }
 
   void sendTyping({required int conversationId, required bool isTyping}) {
@@ -1422,13 +1447,29 @@ class IntegratedChatProvider extends ChangeNotifier with WidgetsBindingObserver 
   void _handleServerError(Map<String, dynamic> raw) {
     if (_pendingSendTimers.isEmpty) return;
     final mostRecentId = _pendingSendTimers.keys.last;
+    final data = raw['data'] is Map<String, dynamic>
+        ? raw['data'] as Map<String, dynamic>
+        : raw;
+    final errorCode = data['errorCode']?.toString() ?? data['code']?.toString();
     for (final entry in _messagesByConversation.entries) {
       final index = entry.value.indexWhere(
         (m) => m.clientMessageId == mostRecentId,
       );
       if (index != -1 && entry.value[index].status == MessageStatus.sending) {
         _pendingSendTimers.remove(mostRecentId)?.cancel();
-        _fallbackToRest(entry.value[index]);
+        if (errorCode == 'CHAT_USER_UNAVAILABLE') {
+          // Already know this will 403 again over REST too — skip straight
+          // to the same locked state that path ends up in, instead of
+          // wasting a doomed retry.
+          final conversationId = entry.value[index].conversationId;
+          _markFailed(conversationId, mostRecentId);
+          _applyUserUnavailable(
+            conversationId,
+            data['message']?.toString() ?? 'User not connected with JobCircle',
+          );
+        } else {
+          _fallbackToRest(entry.value[index]);
+        }
         break;
       }
     }

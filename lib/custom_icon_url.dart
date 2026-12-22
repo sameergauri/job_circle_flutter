@@ -301,7 +301,8 @@ class CustomIconUrl {
       'https://cdn-icons-png.flaticon.com/128/9528/9528463.png';
   static const settingicon =
       'https://cdn-icons-png.flaticon.com/128/19026/19026024.png';
-  static const labelicon = 'https://cdn-icons-png.flaticon.com/128/7653/7653282.png';
+  static const labelicon =
+      'https://cdn-icons-png.flaticon.com/128/7653/7653282.png';
 }
 
 class CustomAssetUrl {
@@ -350,4 +351,5 @@ class CustomAssetUrl {
   static const chatbgdark = '$_baseurl/chatbgdark.jpeg';
   static const wschat = '$_baseurl/wschat.png';
   static const forward = '$_baseurl/forward.png';
+  static const careerprefbannericon = '$_baseurl/careerprebanner.jpg';
 }

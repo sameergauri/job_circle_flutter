@@ -18,6 +18,7 @@ class CustomTextFieldForSkills extends StatefulWidget {
   final String name;
   final FocusNode? focusNode;
   final List<String> initialSkills; // New parameter for initial skills
+  final bool? preSkill;
   final Function(List<String>)
   onSkillsChanged; // Callback to return selected skills
 
@@ -29,6 +30,7 @@ class CustomTextFieldForSkills extends StatefulWidget {
     required this.hintText,
     required this.name,
     required this.initialSkills,
+    this.preSkill,
     required this.onSkillsChanged,
   });
 
@@ -255,6 +257,16 @@ class _CustomTextFieldForSkillsState extends State<CustomTextFieldForSkills> {
             },
           ),
         ),
+        /*  if (widget.preSkill != null && widget.preSkill == true)
+          Padding(
+            padding: const EdgeInsets.only(left: 13),
+            child: customText(
+              title: 'Add atleast 3 skills for better recommendation.',
+              fontSize: 11,
+              color: colors.subTitleColor,
+              fontStyle: FontStyle.italic,
+            ),
+          ), */
         if (selectedSkills.isNotEmpty) ...[
           const SizedBox(height: 4),
           //const SizedBox(height: 8),

@@ -14,6 +14,8 @@ class CareerPreferenceProvider extends ChangeNotifier {
   bool _jobPrefEnable = false;
 
   final TextEditingController jobRoleController = TextEditingController();
+  final TextEditingController functionalAreaController =
+      TextEditingController();
   final TextEditingController preferredLocationController =
       TextEditingController();
   final TextEditingController noticePeriodController = TextEditingController();
@@ -24,11 +26,13 @@ class CareerPreferenceProvider extends ChangeNotifier {
   FocusNode preferredLocationFocusNode = FocusNode();
   FocusNode noticePeriodFocusNode = FocusNode();
   FocusNode industriesFocusNode = FocusNode();
+  FocusNode functionalAreaFocusNode = FocusNode();
 
   List<String> selectedIndustries = [];
   List<String> selectedJobRole = [];
   List<String> preferredLocations = [];
   List<String> selectedSkills = [];
+  List<String> selectedFunctionalAreas = [];
 
   bool _day = false, _night = false, _rotational = false, _flexible = false;
 
@@ -74,6 +78,7 @@ class CareerPreferenceProvider extends ChangeNotifier {
   FocusNode get getPreferredLocationFocusNode => preferredLocationFocusNode;
   FocusNode get getNoticePeriodFocusNode => noticePeriodFocusNode;
   FocusNode get getIndustriesFocusNode => industriesFocusNode;
+  FocusNode get getFunctionalAreaFocusNode => functionalAreaFocusNode;
 
   List<String> get initialSkills => selectedSkills;
 
@@ -113,6 +118,11 @@ class CareerPreferenceProvider extends ChangeNotifier {
 
   void updateJobRole(List<String> skills) {
     selectedJobRole = skills;
+    notifyListeners();
+  }
+
+  void updateFunctionalAreas(List<String> skills) {
+    selectedFunctionalAreas = skills;
     notifyListeners();
   }
 
@@ -198,6 +208,7 @@ class CareerPreferenceProvider extends ChangeNotifier {
       // noticePeriodController.text = _model.noticePeriod ?? "";
       selectedIndustries = _model.industry ?? [];
       selectedJobRole = _model.role ?? [];
+      selectedFunctionalAreas = _model.functionalArea ?? [];
       preferredLocations = _model.location ?? [];
       selectedSkills = _model.skills ?? [];
       if (isFromDrawer) {
@@ -241,6 +252,7 @@ class CareerPreferenceProvider extends ChangeNotifier {
       id: hasExistingData ? _model.id : null,
       industry: selectedIndustries,
       role: selectedJobRole,
+      functionalArea: selectedFunctionalAreas,
       location: preferredLocations,
       skills: selectedSkills,
       startSalary: salaryRange.start.toString(),
@@ -362,12 +374,14 @@ class CareerPreferenceProvider extends ChangeNotifier {
 
   void clearAll() {
     jobRoleController.clear();
+    functionalAreaController.clear();
     preferredLocationController.clear();
     noticePeriodController.clear();
     industriesController.clear();
     skillsController.clear();
     selectedIndustries.clear();
     selectedJobRole.clear();
+    selectedFunctionalAreas.clear();
     preferredLocations.clear();
     selectedSkills.clear();
     salaryRange = const RangeValues(0, 0);
@@ -395,6 +409,7 @@ class CareerPreferenceProvider extends ChangeNotifier {
   @override
   void dispose() {
     jobRoleController.dispose();
+    functionalAreaController.dispose();
     preferredLocationController.dispose();
     noticePeriodController.dispose();
     industriesController.dispose();
@@ -403,6 +418,7 @@ class CareerPreferenceProvider extends ChangeNotifier {
     preferredLocationFocusNode.dispose();
     noticePeriodFocusNode.dispose();
     industriesFocusNode.dispose();
+    functionalAreaFocusNode.dispose();
     hasExistingData = false;
 
     super.dispose();

@@ -227,6 +227,8 @@ class ProfileProvider with ChangeNotifier {
   bool _isFetching = false;
   bool _isUpdating = false;
   bool _isLoading = false;
+  Future<void>? _activeFetchProfile;
+  Future<void>? _pendingRefetchProfile;
 
   ProfileModel? get profile => _profile;
   bool get isFetching => _isFetching;
@@ -2233,9 +2235,34 @@ class ProfileProvider with ChangeNotifier {
     }
   }
 
-  Future<void> fetchProfile({int? userid,int? anotherUserId}) async {
+  /// Fetches the latest profile from the backend.
+  ///
+  /// If a fetch is already in-flight when this is called, we used to just
+  /// skip (`if (_isFetching) return;`) — which could silently leave stale
+  /// data on screen, e.g. right after a profile/cover photo upload: the
+  /// upload flow's own `await fetchProfile()` would resolve immediately
+  /// without actually refetching if it happened to overlap with another
+  /// in-flight call (such as the one from this screen's `initState`),
+  /// making the update look like it "sometimes doesn't work". Instead, we
+  /// now wait for the in-flight fetch to finish and then run exactly one
+  /// shared follow-up fetch, so every caller is guaranteed fresh data once
+  /// their own call resolves, without piling up extra concurrent requests.
+  Future<void> fetchProfile({int? userid, int? anotherUserId}) {
+    if (_isFetching) {
+      return _pendingRefetchProfile ??= (_activeFetchProfile ?? Future.value())
+          .then(
+            (_) => _runFetchProfile(userid: userid, anotherUserId: anotherUserId),
+          )
+          .whenComplete(() => _pendingRefetchProfile = null);
+    }
+    return _activeFetchProfile = _runFetchProfile(
+      userid: userid,
+      anotherUserId: anotherUserId,
+    ).whenComplete(() => _activeFetchProfile = null);
+  }
+
+  Future<void> _runFetchProfile({int? userid, int? anotherUserId}) async {
     int selfId = SharedPrefsHelper.getInt(ESharedPreferences.user_id);
-    if (_isFetching) return;
     _isFetching = true;
     _isLoading = true;
     notifyListeners();

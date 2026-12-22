@@ -134,10 +134,16 @@ class _UserProfileState extends State<UserProfile> {
         final topPadding = MediaQuery.of(context).padding.top;
         final coverHeight = (screenHeight / 6.5).clamp(110.0, 170.0);
         final collapsedHeight = kToolbarHeight + topPadding;
+        final hasSubHeadline =
+            CustomProfileSliverHeaderDelegate.subHeadlineText(
+              profileData,
+            ).isNotEmpty;
         final expandedHeight =
             coverHeight +
             CustomProfileSliverHeaderDelegate.avatarOverlap +
-            CustomProfileSliverHeaderDelegate.nameBlockHeight;
+            (hasSubHeadline
+                ? CustomProfileSliverHeaderDelegate.nameBlockHeight
+                : CustomProfileSliverHeaderDelegate.nameOnlyBlockHeight);
 
         return AnnotatedRegion<SystemUiOverlayStyle>(
           value: const SystemUiOverlayStyle(
@@ -146,240 +152,275 @@ class _UserProfileState extends State<UserProfile> {
             statusBarBrightness: Brightness.dark,
           ),
           child: Stack(
-          children: [
-            Scaffold(
-              backgroundColor: colors.bgColor,
-              floatingActionButton:
-                  profileData.resume != null &&
-                      profileData.resume != " " &&
-                      profileData.resume != 'null'
-                  ? CustomFloatingButton(data: profileData)
-                  : FloatingActionButton(
-                      backgroundColor: colors.appbarColor,
-                      child: CustomNetworkImage(
-                        imageUrl: CustomIconUrl.addresumeicon,
-                        defaultIcon: Icons.add,
-                        color: colors.headingColor,
-                      ),
-                      onPressed: () {
-                        CustomBottomSheetForResume.show(
-                          context: context,
-                          provider: provider,
-                          profileData: profileData,
-                        );
-                      },
-                    ),
-              body: RefreshIndicator(
-                color: Constants.darkBlue,
-                onRefresh: () async {
-                  await provider.fetchProfile();
-                },
-                child: NotificationListener<ScrollEndNotification>(
-                  onNotification: (notification) => _onHeaderScrollEnd(
-                    notification,
-                    expandedHeight - collapsedHeight,
-                  ),
-                  child: CustomScrollView(
-                  controller: _scrollController,
-                  physics: const BouncingScrollPhysics(),
-                  slivers: [
-                    SliverPersistentHeader(
-                      pinned: true,
-                      delegate: CustomProfileSliverHeaderDelegate(
-                        profileProvider: provider,
-                        coverHeight: coverHeight,
-                        expandedHeight: expandedHeight,
-                        collapsedHeight: collapsedHeight,
-                        topPadding: topPadding,
-                        isSearching: _isSearching,
-                        searchController: _searchController,
-                        onToggleSearch: _toggleSearch,
-                        onCloseSearch: _closeSearch,
-                      ),
-                    ),
-                    SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: 10),
-                    child: Column(
-                      children: [
-                        CustomBasicInfoContainer(profileProvider: provider),
-                        if (_hasMissingInfo(
-                          profileData,
-                          careerPreferenceProvider,
-                        ))
-                          CustomMissingInfoContainer(
-                            provider: provider,
-                            careerPreferenceProvider: careerPreferenceProvider,
-                          ),
-                        if ((profileData.bio != null &&
-                                profileData.bio != " " &&
-                                profileData.bio != "null") &&
-                            (profileData.resume != null &&
-                                profileData.resume != " " &&
-                                profileData.allSkills!.isNotEmpty &&
-                                profileData.profilePic != " " &&
-                                profileData.profilePic != null))
-                          Padding(
-                            padding: const EdgeInsets.only(top: 5),
-                            child: Divider(
-                              color: colors.bottomsheerCard1Color,
-                              thickness: 6,
-                            ),
-                          ),
-                        if (profileData.bio != null &&
-                            profileData.bio != " " &&
-                            profileData.bio != "" &&
-                            profileData.bio != "null")
-                          CustomSummaryContainer(provider: provider),
-                        if (profileData.bio != null &&
-                            profileData.bio != " " &&
-                            profileData.bio != "null" &&
-                            profileData.bio != "")
-                          Padding(
-                            padding: const EdgeInsets.only(top: 5),
-                            child: Divider(
-                              color: colors.bottomsheerCard1Color,
-                              thickness: 6,
-                            ),
-                          ),
-                        if (showExperienceSection) ...[
-                          CustomExperienceContainer(profileProvider: provider),
-                          Padding(
-                            padding: const EdgeInsets.only(top: 10),
-                            child: Divider(
-                              color: colors.bottomsheerCard1Color,
-                              thickness: 6,
-                            ),
-                          ),
-                        ],
-                        CustomEducationContainer(provider: provider),
-                        if (profileData.certifications != null &&
-                            profileData.certifications != "" &&
-                            profileData.certifications != [] &&
-                            profileData.certifications!.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 5),
-                            child: Divider(
-                              color: colors.bottomsheerCard1Color,
-                              thickness: 6,
-                            ),
-                          ),
-                        if (profileData.certifications != null &&
-                            profileData.certifications != "" &&
-                            profileData.certifications != [] &&
-                            profileData.certifications!.isNotEmpty)
-                          CertificationSection(provider: provider),
-                        if (profileData.projects != null &&
-                            profileData.projects != "" &&
-                            profileData.projects != [] &&
-                            profileData.projects!.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 5),
-                            child: Divider(
-                              color: colors.bottomsheerCard1Color,
-                              thickness: 6,
-                            ),
-                          ),
-                        if (profileData.projects != null &&
-                            profileData.projects != "" &&
-                            profileData.projects != [] &&
-                            profileData.projects!.isNotEmpty)
-                          ProjectSection(provider: provider),
-                        if (profileData.awardsAndAchievements != null &&
-                            profileData.awardsAndAchievements != "" &&
-                            profileData.awardsAndAchievements != [] &&
-                            profileData.awardsAndAchievements!.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 5),
-                            child: Divider(
-                              color: colors.bottomsheerCard1Color,
-                              thickness: 6,
-                            ),
-                          ),
-                        if (profileData.awardsAndAchievements != null &&
-                            profileData.awardsAndAchievements != "" &&
-                            profileData.awardsAndAchievements != [] &&
-                            profileData.awardsAndAchievements!.isNotEmpty)
-                          CustomAwardAchievment(provider: provider),
-                        if (profileData.allSkills != null &&
-                            profileData.allSkills != "" &&
-                            profileData.allSkills != [] &&
-                            profileData.allSkills!.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 5),
-                            child: Divider(
-                              color: colors.bottomsheerCard1Color,
-                              thickness: 6,
-                            ),
-                          ),
-                        if (profileData.allSkills != null &&
-                            profileData.allSkills != "" &&
-                            profileData.allSkills != [] &&
-                            profileData.allSkills!.isNotEmpty)
-                          SkillsSection(provider: provider),
-                        //for technical skills
-                        if (profileData.technicalSkills != null &&
-                            profileData.technicalSkills != "" &&
-                            profileData.technicalSkills != [] &&
-                            profileData.technicalSkills!.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 5),
-                            child: Divider(
-                              color: colors.bottomsheerCard1Color,
-                              thickness: 6,
-                            ),
-                          ),
-                        if (profileData.technicalSkills != null &&
-                            profileData.technicalSkills != "" &&
-                            profileData.technicalSkills != [] &&
-                            profileData.technicalSkills!.isNotEmpty)
-                          CustomTechnicalSkill(provider: provider),
-                        //
-                        if (profileData.languagesKnown != null &&
-                            profileData.languagesKnown!.isNotEmpty) ...[
-                          Divider(
-                            color: colors.bottomsheerCard1Color,
-                            thickness: 6,
-                          ),
-                          CustomLanguageKnownContainer(
-                            profileProvider: provider,
-                          ),
-                        ],
-                        const SizedBox(height: 10),
-                        if (careerPreferenceProvider.hasExistingData)
-                          Divider(
-                            color: colors.bottomsheerCard1Color,
-                            thickness: 6,
-                          ),
-                        if (careerPreferenceProvider.hasExistingData)
-                          CareerProfileCard(
-                            // career preference card
-                            careerPreferenceProvider: careerPreferenceProvider,
-                          ),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            SizedBox(
-                              width: MediaQuery.of(context).size.width / 3,
-                              child: Divider(
-                                color: colors.appbarColor,
-                                thickness: 6,
-                              ),
-                            ),
-                          ],
+            children: [
+              Scaffold(
+                backgroundColor: colors.bgColor,
+                floatingActionButton:
+                    profileData.resume != null &&
+                        profileData.resume != " " &&
+                        profileData.resume != 'null'
+                    ? CustomFloatingButton(data: profileData)
+                    : FloatingActionButton(
+                        backgroundColor: colors.appbarColor,
+                        child: CustomNetworkImage(
+                          imageUrl: CustomIconUrl.addresumeicon,
+                          defaultIcon: Icons.add,
+                          color: colors.headingColor,
                         ),
-                        SizedBox(height: 20),
+                        onPressed: () {
+                          CustomBottomSheetForResume.show(
+                            context: context,
+                            provider: provider,
+                            profileData: profileData,
+                          );
+                        },
+                      ),
+                body: RefreshIndicator(
+                  color: Constants.darkBlue,
+                  onRefresh: () async {
+                    await provider.fetchProfile();
+                  },
+                  child: NotificationListener<ScrollEndNotification>(
+                    onNotification: (notification) => _onHeaderScrollEnd(
+                      notification,
+                      expandedHeight - collapsedHeight,
+                    ),
+                    child: CustomScrollView(
+                      controller: _scrollController,
+                      physics: const BouncingScrollPhysics(),
+                      slivers: [
+                        SliverPersistentHeader(
+                          pinned: true,
+                          delegate: CustomProfileSliverHeaderDelegate(
+                            profileProvider: provider,
+                            coverHeight: coverHeight,
+                            expandedHeight: expandedHeight,
+                            collapsedHeight: collapsedHeight,
+                            topPadding: topPadding,
+                            isSearching: _isSearching,
+                            searchController: _searchController,
+                            onToggleSearch: _toggleSearch,
+                            onCloseSearch: _closeSearch,
+                          ),
+                        ),
+                        SliverToBoxAdapter(
+                          child: Container(
+                            // Gives the detail section below the cover photo
+                            // a rounded-top "sheet" look (cover photo itself
+                            // is untouched) — the boxShadow is what makes
+                            // the curve read clearly even where the color
+                            // underneath happens to match (e.g. both white
+                            // in Light mode).
+                            decoration: BoxDecoration(
+                              color: colors.bgColor,
+                              borderRadius: const BorderRadius.only(
+                                topLeft: Radius.circular(24),
+                                topRight: Radius.circular(24),
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: (colors.shadowColor ?? Colors.black)
+                                      .withValues(alpha: 0.12),
+                                  blurRadius: 10,
+                                  offset: const Offset(0, -3),
+                                ),
+                              ],
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.only(top: 10),
+                              child: Column(
+                                children: [
+                                CustomBasicInfoContainer(
+                                  profileProvider: provider,
+                                ),
+                                if (_hasMissingInfo(
+                                  profileData,
+                                  careerPreferenceProvider,
+                                ))
+                                  CustomMissingInfoContainer(
+                                    provider: provider,
+                                    careerPreferenceProvider:
+                                        careerPreferenceProvider,
+                                  ),
+                                if ((profileData.bio != null &&
+                                        profileData.bio != " " &&
+                                        profileData.bio != "null") &&
+                                    (profileData.resume != null &&
+                                        profileData.resume != " " &&
+                                        profileData.allSkills!.isNotEmpty &&
+                                        profileData.profilePic != " " &&
+                                        profileData.profilePic != null))
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 5),
+                                    child: Divider(
+                                      color: colors.bottomsheerCard1Color,
+                                      thickness: 6,
+                                    ),
+                                  ),
+                                if (profileData.bio != null &&
+                                    profileData.bio != " " &&
+                                    profileData.bio != "" &&
+                                    profileData.bio != "null")
+                                  CustomSummaryContainer(provider: provider),
+                                if (profileData.bio != null &&
+                                    profileData.bio != " " &&
+                                    profileData.bio != "null" &&
+                                    profileData.bio != "")
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 5),
+                                    child: Divider(
+                                      color: colors.bottomsheerCard1Color,
+                                      thickness: 6,
+                                    ),
+                                  ),
+                                if (showExperienceSection) ...[
+                                  CustomExperienceContainer(
+                                    profileProvider: provider,
+                                  ),
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 10),
+                                    child: Divider(
+                                      color: colors.bottomsheerCard1Color,
+                                      thickness: 6,
+                                    ),
+                                  ),
+                                ],
+                                CustomEducationContainer(provider: provider),
+                                if (profileData.certifications != null &&
+                                    profileData.certifications != "" &&
+                                    profileData.certifications != [] &&
+                                    profileData.certifications!.isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 5),
+                                    child: Divider(
+                                      color: colors.bottomsheerCard1Color,
+                                      thickness: 6,
+                                    ),
+                                  ),
+                                if (profileData.certifications != null &&
+                                    profileData.certifications != "" &&
+                                    profileData.certifications != [] &&
+                                    profileData.certifications!.isNotEmpty)
+                                  CertificationSection(provider: provider),
+                                if (profileData.projects != null &&
+                                    profileData.projects != "" &&
+                                    profileData.projects != [] &&
+                                    profileData.projects!.isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 5),
+                                    child: Divider(
+                                      color: colors.bottomsheerCard1Color,
+                                      thickness: 6,
+                                    ),
+                                  ),
+                                if (profileData.projects != null &&
+                                    profileData.projects != "" &&
+                                    profileData.projects != [] &&
+                                    profileData.projects!.isNotEmpty)
+                                  ProjectSection(provider: provider),
+                                if (profileData.awardsAndAchievements != null &&
+                                    profileData.awardsAndAchievements != "" &&
+                                    profileData.awardsAndAchievements != [] &&
+                                    profileData
+                                        .awardsAndAchievements!
+                                        .isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 5),
+                                    child: Divider(
+                                      color: colors.bottomsheerCard1Color,
+                                      thickness: 6,
+                                    ),
+                                  ),
+                                if (profileData.awardsAndAchievements != null &&
+                                    profileData.awardsAndAchievements != "" &&
+                                    profileData.awardsAndAchievements != [] &&
+                                    profileData
+                                        .awardsAndAchievements!
+                                        .isNotEmpty)
+                                  CustomAwardAchievment(provider: provider),
+                                if (profileData.allSkills != null &&
+                                    profileData.allSkills != "" &&
+                                    profileData.allSkills != [] &&
+                                    profileData.allSkills!.isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 5),
+                                    child: Divider(
+                                      color: colors.bottomsheerCard1Color,
+                                      thickness: 6,
+                                    ),
+                                  ),
+                                if (profileData.allSkills != null &&
+                                    profileData.allSkills != "" &&
+                                    profileData.allSkills != [] &&
+                                    profileData.allSkills!.isNotEmpty)
+                                  SkillsSection(provider: provider),
+                                //for technical skills
+                                if (profileData.technicalSkills != null &&
+                                    profileData.technicalSkills != "" &&
+                                    profileData.technicalSkills != [] &&
+                                    profileData.technicalSkills!.isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 5),
+                                    child: Divider(
+                                      color: colors.bottomsheerCard1Color,
+                                      thickness: 6,
+                                    ),
+                                  ),
+                                if (profileData.technicalSkills != null &&
+                                    profileData.technicalSkills != "" &&
+                                    profileData.technicalSkills != [] &&
+                                    profileData.technicalSkills!.isNotEmpty)
+                                  CustomTechnicalSkill(provider: provider),
+                                //
+                                if (profileData.languagesKnown != null &&
+                                    profileData.languagesKnown!.isNotEmpty) ...[
+                                  Divider(
+                                    color: colors.bottomsheerCard1Color,
+                                    thickness: 6,
+                                  ),
+                                  CustomLanguageKnownContainer(
+                                    profileProvider: provider,
+                                  ),
+                                ],
+                                const SizedBox(height: 10),
+                                if (careerPreferenceProvider.hasExistingData)
+                                  Divider(
+                                    color: colors.bottomsheerCard1Color,
+                                    thickness: 6,
+                                  ),
+                                if (careerPreferenceProvider.hasExistingData)
+                                  CareerProfileCard(
+                                    // career preference card
+                                    careerPreferenceProvider:
+                                        careerPreferenceProvider,
+                                  ),
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    SizedBox(
+                                      width:
+                                          MediaQuery.of(context).size.width / 3,
+                                      child: Divider(
+                                        color: colors.appbarColor,
+                                        thickness: 6,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                SizedBox(height: 20),
+                              ],
+                            ),
+                          ),
+                        ),
+                        ),
                       ],
                     ),
                   ),
                 ),
-                  ],
-                ),
-                ),
               ),
-            ),
-            if (provider.isUpdating || _localLoading) CustomLoadingIndicator(),
-          ],
+              if (provider.isUpdating || _localLoading)
+                CustomLoadingIndicator(),
+            ],
           ),
         );
       },

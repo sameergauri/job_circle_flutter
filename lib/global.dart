@@ -9,9 +9,9 @@ class GlobalConstants {
       ? //TODO:: For App
         // ec2
         "ec2-13-200-109-136.ap-south-1.compute.amazonaws.com:9090"
-        // local
-        // "192.168.1.103:8081"
-        // "192.168.1.101:9090"
+      // local
+      // "192.168.1.103:8081"
+      // "192.168.1.101:9090"
       //TODO:: For Website......
       : "api.jobcircle.co.in";
   static const ASSET_URL = "https://job-circle.s3.ap-south-1.amazonaws.com/";
@@ -206,6 +206,8 @@ class GlobalConstants {
       '$_baseurl/api/v1/recommendations/getShiftTypeDropdown';
   static const getLocation =
       '$_baseurl/api/v1/recommendations/getLocationDropdown';
+  static const getFunctionalArea =
+      '$_baseurl/api/v1/recommendations/getFunctionalAreaDropdown';
   //
   //
   // TODO:: Job share option api.

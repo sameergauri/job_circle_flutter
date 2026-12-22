@@ -105,6 +105,20 @@ class ChatUserNotFoundException implements Exception {
   String toString() => 'Ye recruiter abhi JobCircle pe nahi hai';
 }
 
+/// Thrown by [IntegratedChatApiService.sendMessageViaRest] on a 403
+/// (`CHAT_USER_UNAVAILABLE`) — the other side's account was deleted,
+/// blocked, or deactivated since this conversation was opened. Carries the
+/// backend's own [message] (e.g. "User not connected with JobCircle") so
+/// the caller can surface it without hardcoding a copy here too.
+class ChatUserUnavailableException implements Exception {
+  final String message;
+
+  ChatUserUnavailableException(this.message);
+
+  @override
+  String toString() => message;
+}
+
 /// Thrown by [IntegratedChatApiService.pinMessage] when the backend rejects
 /// a pin with `CHAT_MESSAGE_PIN_LIMIT_EXCEEDED` (max 4 pinned messages per
 /// conversation, shared across all participants) and the caller didn't
@@ -398,6 +412,20 @@ class IntegratedChatApiService {
       final decoded = _unwrap(response);
       final data = decoded['resultData'] ?? decoded['data'] ?? decoded;
       return ChatMessage.fromJson(data as Map<String, dynamic>);
+    }
+    if (response.statusCode == 403) {
+      Map<String, dynamic>? body;
+      try {
+        body = _unwrap(response);
+      } catch (_) {
+        body = null;
+      }
+      final code = body?['errorCode']?.toString() ?? body?['code']?.toString();
+      if (code == 'CHAT_USER_UNAVAILABLE') {
+        throw ChatUserUnavailableException(
+          body?['message']?.toString() ?? 'User not connected with JobCircle',
+        );
+      }
     }
     throw Exception(
       'Failed to send message. Status: ${response.statusCode}, Body: ${response.body}',

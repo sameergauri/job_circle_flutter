@@ -3730,12 +3730,28 @@ class _IntegratedChatDetailScreenState
     final conversation = context
         .watch<IntegratedChatProvider>()
         .conversationById(widget.conversationId);
-    final canViewProfile = conversation?.canViewProfile ?? true;
+    // Unknown/unavailable peer (FLUTTER_UNKNOWN_USER_CONTRACT): only ever
+    // true for a DIRECT chat whose peer is confirmed unavailable — a
+    // missing/null value (older payloads, GROUP chats) never counts.
+    final isDirectUnavailable = conversation?.isDirectUnavailable ?? false;
+    final canViewProfile =
+        (conversation?.canViewProfile ?? true) && !isDirectUnavailable;
     final isDisconnected =
         conversation != null &&
         (!conversation.canSendMessage ||
             conversation.connected == false ||
-            conversation.connectionStatus == 'DISCONNECTED');
+            conversation.connectionStatus == 'DISCONNECTED' ||
+            isDirectUnavailable);
+    // Falls back to the title/avatar/gender passed in at navigation time
+    // for every normal case (unchanged) — only overridden once the peer is
+    // confirmed unavailable, so a real-time delete/block while this screen
+    // is already open still swaps the header to "Unknown User" with no
+    // avatar/gender fallback instead of keeping whatever was passed in.
+    final headerTitle = isDirectUnavailable
+        ? (conversation?.otherUserName ?? 'Unknown User')
+        : widget.title;
+    final headerAvatarUrl = isDirectUnavailable ? null : widget.avatarUrl;
+    final headerGender = isDirectUnavailable ? null : widget.gender;
 
     return Scaffold(
       backgroundColor: colors.bgColor,
@@ -3755,21 +3771,27 @@ class _IntegratedChatDetailScreenState
                         children: [
                           ChatAvatar(
                             radius: 18,
-                            avatarUrl: widget.avatarUrl,
-                            gender: widget.gender,
-                            title: widget.title,
+                            avatarUrl: headerAvatarUrl,
+                            gender: headerGender,
+                            title: headerTitle,
                             colorSeed: widget.conversationId,
                           ),
                           const SizedBox(width: 10),
                           Expanded(
                             child: Consumer<IntegratedChatProvider>(
                               builder: (context, provider, _) {
-                                final typing = provider.isOtherPartyTyping(
-                                  widget.conversationId,
-                                );
-                                final presence = provider.presenceFor(
-                                  widget.receiverId,
-                                );
+                                // No presence/typing for an unavailable peer
+                                // — there's nothing live to report, and for
+                                // a BLOCKED (still-existing) account it
+                                // would otherwise leak their real status.
+                                final typing =
+                                    !isDirectUnavailable &&
+                                    provider.isOtherPartyTyping(
+                                      widget.conversationId,
+                                    );
+                                final presence = isDirectUnavailable
+                                    ? null
+                                    : provider.presenceFor(widget.receiverId);
                                 final presenceLabel = presence != null
                                     ? IntegratedChatProvider.formatPresence(
                                         presence,
@@ -3781,7 +3803,7 @@ class _IntegratedChatDetailScreenState
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     customText(
-                                      title: widget.title,
+                                      title: headerTitle,
                                       fontSize: 15,
                                       fontWeight: FontWeight.bold,
                                       color: colors.headingColor,
@@ -4086,7 +4108,8 @@ class _IntegratedChatDetailScreenState
                 top: false,
                 child: _buildDisconnectedBanner(
                   colors,
-                  conversation.connectionStatusMessage,
+                  conversation.unavailableReason ??
+                      conversation.connectionStatusMessage,
                 ),
               )
             else

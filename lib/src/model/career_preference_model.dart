@@ -8,6 +8,7 @@ class CareerPreferenceModel {
   String? noticePeriod;
   bool? openToRelocate;
   List<String>? role;
+  List<String>? functionalArea;
   String? startSalary;
   int? userId;
   List<String>? workMode;
@@ -31,6 +32,7 @@ class CareerPreferenceModel {
     this.shiftTime,
     this.enable,
     this.skills,
+    this.functionalArea,
   });
 
   // -------------------------
@@ -59,6 +61,9 @@ class CareerPreferenceModel {
       shiftTime: json["shiftTime"],
       enable: json["enable"],
       skills: json["skills"] != null ? List<String>.from(json["skills"]) : null,
+      functionalArea: json["functionalArea"] != null
+          ? List<String>.from(json["functionalArea"])
+          : null,
     );
   }
 
@@ -82,6 +87,7 @@ class CareerPreferenceModel {
       "shiftTime": shiftTime,
       "enable": enable,
       "skills": skills,
+      "functionalArea": functionalArea,
     };
   }
 
@@ -105,6 +111,7 @@ class CareerPreferenceModel {
       "shiftTime": shiftTime,
       "enable": enable,
       "skills": skills,
+      "functionalArea": functionalArea,
     };
   }
 }

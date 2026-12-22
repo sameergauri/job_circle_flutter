@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:job_circle/custom_icon_url.dart';
 import 'package:job_circle/global.dart';
 import 'package:job_circle/src/constants/colors.dart';
+import 'package:job_circle/src/model/user_profile/user_model.dart';
 import 'package:job_circle/src/provider/job_provider/job_page_provider.dart';
 import 'package:job_circle/src/provider/user_profile/user_profile_provider.dart';
 import 'package:job_circle/src/services/navigation/navigation_services.dart';
@@ -26,8 +27,13 @@ class CustomProfileSliverHeaderDelegate extends SliverPersistentHeaderDelegate {
 
   /// Extra space reserved below the avatar for the name + subheadline block
   /// — also required when computing `expandedHeight` from the raw cover
-  /// photo height.
+  /// photo height. Use this when [subHeadlineText] is non-empty.
   static const double nameBlockHeight = 54.0;
+
+  /// Same as [nameBlockHeight] but for profiles with no subheadline to show
+  /// — avoids reserving blank space where the subheadline line would have
+  /// been.
+  static const double nameOnlyBlockHeight = 34.0;
 
   final ProfileProvider profileProvider;
   final double coverHeight;
@@ -57,8 +63,12 @@ class CustomProfileSliverHeaderDelegate extends SliverPersistentHeaderDelegate {
   @override
   double get minExtent => collapsedHeight;
 
-  String _subHeadlineText() {
-    final profile = profileProvider.profile;
+  String _subHeadlineText() => subHeadlineText(profileProvider.profile);
+
+  /// Same fallback chain as the instance method above, exposed statically so
+  /// callers (e.g. [UserProfile] computing `expandedHeight`) can check
+  /// whether a profile will show a subheadline without duplicating the logic.
+  static String subHeadlineText(ProfileModel? profile) {
     if (profile == null) return '';
     if (profile.profileHeadline != null &&
         profile.profileHeadline!.isNotEmpty &&
@@ -342,7 +352,9 @@ class CustomProfileSliverHeaderDelegate extends SliverPersistentHeaderDelegate {
                         ),
                     ],
                   ),
-                  if (subtitle.isNotEmpty)
+                  if (subtitle.isNotEmpty &&
+                      subtitle != 'null' &&
+                      subtitle != "")
                     Padding(
                       padding: const EdgeInsets.only(top: 2),
                       child: customText(
@@ -450,7 +462,9 @@ class CustomProfileSliverHeaderDelegate extends SliverPersistentHeaderDelegate {
                                             maxlines: 1,
                                             overflow: TextOverflow.ellipsis,
                                           ),
-                                          if (subtitle.isNotEmpty)
+                                          if (subtitle.isNotEmpty &&
+                                              subtitle != 'null' &&
+                                              subtitle != "")
                                             customText(
                                               title: subtitle,
                                               fontSize: 11,
@@ -508,9 +522,16 @@ class CustomProfileSliverHeaderDelegate extends SliverPersistentHeaderDelegate {
 
   @override
   bool shouldRebuild(covariant CustomProfileSliverHeaderDelegate oldDelegate) {
-    return oldDelegate.profileProvider.profile != profileProvider.profile ||
-        oldDelegate.isSearching != isSearching ||
-        oldDelegate.expandedHeight != expandedHeight ||
-        oldDelegate.collapsedHeight != collapsedHeight;
+    // `oldDelegate.profileProvider` and `profileProvider` are the same
+    // singleton ChangeNotifier instance (not a per-build snapshot), so
+    // comparing `oldDelegate.profileProvider.profile != profileProvider
+    // .profile` always reads the *same* current value on both sides and
+    // never detects a change — meaning a new avatar/cover photo (or any
+    // other profile field) never actually repainted this header until the
+    // whole page was torn down and rebuilt from scratch (e.g. by
+    // navigating away and back). Since this header is only ever rebuilt
+    // when [UserProfile]'s own Consumer already decided something relevant
+    // changed, it's safe — and correct — to just always rebuild here too.
+    return true;
   }
 }
