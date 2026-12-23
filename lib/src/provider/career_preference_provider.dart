@@ -214,9 +214,17 @@ class CareerPreferenceProvider extends ChangeNotifier {
       if (isFromDrawer) {
         _jobPrefEnable = _model.enable ?? false;
       }
+      // Clamped to the RangeSlider's own [0, 5000000] bounds (UI shows this
+      // as 0-50 LPA) so a bad/out-of-range value already sitting on the
+      // backend — from any prior client bug, bad input, etc. — can never
+      // crash the RangeSlider's own assertion when this screen loads.
+      final rawStart = double.tryParse(_model.startSalary ?? "0") ?? 0;
+      final rawEnd = double.tryParse(_model.endSalary ?? "0") ?? 0;
+      final clampedStart = rawStart.clamp(0.0, 5000000.0);
+      final clampedEnd = rawEnd.clamp(0.0, 5000000.0);
       salaryRange = RangeValues(
-        double.tryParse(_model.startSalary ?? "0") ?? 0,
-        double.tryParse(_model.endSalary ?? "0") ?? 0,
+        clampedStart > clampedEnd ? clampedEnd : clampedStart,
+        clampedEnd,
       );
 
       openToRelocation = _model.openToRelocate ?? false;

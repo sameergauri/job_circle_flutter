@@ -1,18 +1,21 @@
 // ignore_for_file: use_build_context_synchronously
 
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import 'package:job_circle/custom_icon_url.dart';
+import 'package:job_circle/global.dart';
 import 'package:job_circle/src/constants/colors.dart';
 import 'package:job_circle/src/constants/custom_loading.dart';
 import 'package:job_circle/src/constants/custom_snackbar.dart';
-import 'package:job_circle/src/constants/enum.dart';
 import 'package:job_circle/src/provider/career_preference_provider.dart';
 import 'package:job_circle/src/services/navigation/navigation_services.dart';
 import 'package:job_circle/src/widgets/button/custom_button_for_save.dart';
 import 'package:job_circle/src/widgets/button/custom_full_size_button.dart';
+import 'package:job_circle/src/widgets/custom/custom_multi_select_bottom_sheet_field.dart';
 import 'package:job_circle/src/widgets/text/custom_text.dart';
-import 'package:job_circle/src/widgets/text_field/custom_text_field_for_career_pref.dart';
-import 'package:job_circle/src/widgets/text_field/custom_textfield_for_skills.dart';
 import 'package:provider/provider.dart';
 
 class CareerPreference extends StatefulWidget {
@@ -24,6 +27,341 @@ class CareerPreference extends StatefulWidget {
 }
 
 class _CareerPreferenceState extends State<CareerPreference> {
+  // ---- Completion-percentage weights (purely a UI/read-only indicator —
+  // doesn't affect saving, validation, or any existing behavior). Each
+  // section below reports whether it is "filled" (full weight) or empty (0),
+  // except Skills which has its own graduated formula.
+  static const double _roleMax = 10;
+  static const double _faMax = 10;
+  static const double _skillMax = 40;
+  static const double _industryMax = 5;
+  static const double _empTypeMax = 5;
+  static const double _shiftTimeMax = 5;
+  static const double _workModeMax = 5;
+  static const double _locationMax = 5;
+  static const double _relocationMax = 5;
+  static const double _salaryMax = 5;
+  static const double _availabilityMax = 5;
+  static const double _totalMax =
+      _roleMax +
+      _faMax +
+      _skillMax +
+      _industryMax +
+      _empTypeMax +
+      _shiftTimeMax +
+      _workModeMax +
+      _locationMax +
+      _relocationMax +
+      _salaryMax +
+      _availabilityMax;
+
+  /// Skills score graduated: first 5 added skills count 5% each (up to 25),
+  /// the next 5 count 3% each (up to +15), for a 40% max — matches
+  /// [_skillMax]. The field's own maxSelection cap (10) means this never
+  /// needs to handle more than 10 anyway.
+  static double _skillCompletionScore(int count) {
+    if (count <= 0) return 0;
+    if (count <= 5) return count * 5.0;
+    final extra = (count - 5).clamp(0, 5);
+    return 25.0 + extra * 3.0;
+  }
+
+  /// Red → green, continuous with the percentage — used for every per-field
+  /// badge and the overall AppBar ring so color alone communicates progress.
+  static Color _percentColor(double percent) {
+    final t = (percent / 100).clamp(0.0, 1.0);
+    return Color.lerp(const Color(0xFFE53935), const Color(0xFF2BA84A), t)!;
+  }
+
+  /// Section icon circle, optionally wrapped in a completion ring with a
+  /// small percent label sitting on the ring's border — this is the
+  /// per-field completion indicator, placed right where the existing icon
+  /// already was instead of a separate floating badge.
+  Widget _iconWithProgress({
+    required AppColors colors,
+    required IconData icon,
+    required Color iconColor,
+    double? completionPercent,
+  }) {
+    const size = 36.0;
+    final iconCircle = Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: iconColor.withValues(alpha: 0.15),
+        shape: BoxShape.circle,
+      ),
+      child: Icon(icon, size: 18, color: iconColor),
+    );
+    if (completionPercent == null) return iconCircle;
+
+    final ringColor = _percentColor(completionPercent);
+    return SizedBox(
+      width: size + 10,
+      height: size + 10,
+      child: Stack(
+        clipBehavior: Clip.none,
+        alignment: Alignment.center,
+        children: [
+          SizedBox(
+            width: size + 6,
+            height: size + 6,
+            child: CircularProgressIndicator(
+              value: completionPercent / 100,
+              strokeWidth: 2.5,
+              backgroundColor: iconColor.withValues(alpha: 0.15),
+              valueColor: AlwaysStoppedAnimation<Color>(ringColor),
+            ),
+          ),
+          iconCircle,
+          Positioned(
+            bottom: -4,
+            right: -6,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+              decoration: BoxDecoration(
+                color: colors.surfaceColor ?? Colors.white,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: ringColor, width: 1.2),
+              ),
+              child: customText(
+                title: '${completionPercent.round()}%',
+                fontSize: 7,
+                fontWeight: FontWeight.bold,
+                color: ringColor,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Live overall completion ring shown in the AppBar, before the info
+  /// button — fill and color animate smoothly whenever the underlying
+  /// provider fields change.
+  Widget _overallPercentIndicator(
+    double percent,
+    AppColors colors, {
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(20),
+      onTap: onTap,
+      child: TweenAnimationBuilder<double>(
+        tween: Tween<double>(begin: 0, end: percent),
+        duration: const Duration(milliseconds: 450),
+        curve: Curves.easeOut,
+        builder: (context, value, _) {
+          final color = _percentColor(value);
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: SizedBox(
+              width: 25,
+              height: 25,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  SizedBox(
+                    width: 25,
+                    height: 25,
+                    child: CircularProgressIndicator(
+                      value: value / 100,
+                      strokeWidth: 3,
+                      backgroundColor: (colors.subTitleColor ?? Colors.grey)
+                          .withValues(alpha: 0.2),
+                      valueColor: AlwaysStoppedAnimation<Color>(color),
+                    ),
+                  ),
+                  customText(
+                    title: '${value.round()}',
+                    fontSize: 9,
+                    fontWeight: FontWeight.bold,
+                    color: color,
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// Explains what the AppBar ring is and exactly how [overallPercent] was
+  /// computed — a per-section breakdown using the same live percents already
+  /// driving each card's own icon ring, so this is never out of sync with
+  /// what's actually on screen.
+  void _showOverallPercentInfo({
+    required BuildContext context,
+    required AppColors colors,
+    required double overallPercent,
+    required List<(String, double, double)> breakdown,
+  }) {
+    final accent = colors.darkBlue ?? Constants.darkBlue;
+    showDialog(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: colors.bottomsheetbgColor,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: Row(
+          children: [
+            Icon(Icons.donut_large_rounded, color: accent, size: 20),
+            const SizedBox(width: 8),
+            Expanded(
+              child: customText(
+                title: 'Profile Completion — ${overallPercent.round()}%',
+                fontSize: 15,
+                fontWeight: FontWeight.bold,
+                color: colors.headingColor,
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                customText(
+                  title:
+                      'This ring shows how completely you have filled your career preferences. Each section below contributes a fixed weight toward the 100% total.',
+                  fontSize: 12,
+                  color: colors.subTitleColor,
+                  softwrap: true,
+                ),
+                /* const SizedBox(height: 8),
+                customText(
+                  title:
+                      'Skills work a little differently: your first 5 added skills count 5% each, and the next 5 count 3% each — up to a 40% max.',
+                  fontSize: 11,
+                  fontStyle: FontStyle.italic,
+                  color: colors.subTitleColor,
+                  softwrap: true,
+                ), */
+                const SizedBox(height: 14),
+                ...breakdown.map((row) {
+                  final (label, weight, percent) = row;
+                  final achieved = percent / 100 * weight;
+                  final rowColor = _percentColor(percent);
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      children: [
+                        Icon(
+                          percent >= 100
+                              ? Icons.check_circle_rounded
+                              : Icons.radio_button_unchecked_rounded,
+                          size: 16,
+                          color: rowColor,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: customText(
+                            title: label,
+                            fontSize: 12,
+                            color: colors.headingColor,
+                          ),
+                        ),
+                        customText(
+                          title:
+                              '${achieved.toStringAsFixed(achieved == achieved.roundToDouble() ? 0 : 1)}/${weight.toStringAsFixed(0)}',
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: rowColor,
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+                /*  const Divider(height: 20),
+                Row(
+                  children: [
+                    Expanded(
+                      child: customText(
+                        title: 'Total',
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                        color: colors.headingColor,
+                      ),
+                    ),
+                    customText(
+                      title: '${overallPercent.round()}%',
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                      color: _percentColor(overallPercent),
+                    ),
+                  ],
+                ), */
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: customText(
+              title: 'Got it',
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: accent,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Full-list fetchers for the [CustomMultiSelectField] bottom sheets below
+  /// — same endpoints / response shapes the old per-field textfields used
+  /// (search filtering happens client-side inside the sheet, exactly like
+  /// those textfields already did, since none of these endpoints accept a
+  /// search term).
+  Future<List<String>> _fetchDropdownOptions(String url) async {
+    final response = await http.get(Uri.parse(url));
+    if (response.statusCode == 200) {
+      final data = json.decode(response.body);
+      return (data as List).map((e) => e.toString()).toList();
+    }
+    throw Exception('Failed to retrieve suggestions');
+  }
+
+  Future<List<String>> _fetchJobRoleOptions() =>
+      _fetchDropdownOptions(GlobalConstants.getJobrole);
+
+  Future<List<String>> _fetchFunctionalAreaOptions() =>
+      _fetchDropdownOptions(GlobalConstants.getFunctionalArea);
+
+  Future<List<String>> _fetchIndustryOptions() =>
+      _fetchDropdownOptions(GlobalConstants.getIndustry);
+
+  Future<List<String>> _fetchLocationOptions() =>
+      _fetchDropdownOptions(GlobalConstants.getLocation);
+
+  Future<List<String>> _fetchSkillOptions() async {
+    final response = await http.post(
+      Uri.parse(
+        '${GlobalConstants.fetchmasterdatasuggestionurl}skills&pageNumber=1&pageSize=10000',
+      ),
+    );
+    if (response.statusCode == 200) {
+      final data = json.decode(response.body) as Map<String, dynamic>;
+      final List<dynamic> content = data['resultData']['masterData']['content'];
+      final values = <String>[];
+      for (final entry in content) {
+        final value = entry['value']?.toString();
+        if (value != null && value.isNotEmpty && !values.contains(value)) {
+          values.add(value);
+        }
+      }
+      return values;
+    }
+    throw Exception('Failed to retrieve suggestions');
+  }
+
   @override
   void initState() {
     super.initState();
@@ -41,6 +379,79 @@ class _CareerPreferenceState extends State<CareerPreference> {
     return Consumer<CareerPreferenceProvider>(
       builder: (context, provider, child) {
         {
+          final hasEmpType =
+              provider.fullTime ||
+              provider.partTime ||
+              provider.contractJob ||
+              provider.freelance ||
+              provider.internship;
+          final hasShiftTime =
+              (provider.day ?? false) ||
+              (provider.night ?? false) ||
+              (provider.rotational ?? false) ||
+              (provider.flexibleShift ?? false);
+          final hasWorkMode =
+              provider.workFromOffice ||
+              provider.workFromHome ||
+              provider.hybrid;
+          final hasNoticePeriod =
+              provider.immediateJoiner ||
+              provider.fifteenDays ||
+              provider.thirtyDays ||
+              provider.fortyFiveDays ||
+              provider.sixtyDays ||
+              provider.ninetyDays;
+
+          final rolePercent = provider.selectedJobRole.isNotEmpty ? 100.0 : 0.0;
+          final faPercent = provider.selectedFunctionalAreas.isNotEmpty
+              ? 100.0
+              : 0.0;
+          final skillAchieved = _skillCompletionScore(
+            provider.initialSkills.length,
+          );
+          final skillPercent = skillAchieved / _skillMax * 100;
+          final industryPercent = provider.selectedIndustries.isNotEmpty
+              ? 100.0
+              : 0.0;
+          final empTypePercent = hasEmpType ? 100.0 : 0.0;
+          final shiftTimePercent = hasShiftTime ? 100.0 : 0.0;
+          final workModePercent = hasWorkMode ? 100.0 : 0.0;
+          final locationPercent = provider.preferredLocations.isNotEmpty
+              ? 100.0
+              : 0.0;
+          const relocationPercent = 100.0; // always full, true or false
+          // Extra safety net on top of the provider's own clamp-on-load: no
+          // matter what ends up in provider.salaryRange (bad persisted data,
+          // a future regression, etc.), the slider and badges below always
+          // read from this already-bounded copy instead, so this screen can
+          // never crash on RangeSlider's own min/max assertion again.
+          final safeSalaryRange = RangeValues(
+            provider.salaryRange.start.clamp(0.0, 5000000.0),
+            provider.salaryRange.end.clamp(0.0, 5000000.0),
+          );
+          final salaryPercent =
+              (safeSalaryRange.start == 0 && safeSalaryRange.end == 0)
+              ? 0.0
+              : 100.0;
+          final availabilityPercent = hasNoticePeriod ? 100.0 : 0.0;
+
+          final totalAchieved =
+              (rolePercent / 100 * _roleMax) +
+              (faPercent / 100 * _faMax) +
+              skillAchieved +
+              (industryPercent / 100 * _industryMax) +
+              (empTypePercent / 100 * _empTypeMax) +
+              (shiftTimePercent / 100 * _shiftTimeMax) +
+              (workModePercent / 100 * _workModeMax) +
+              (locationPercent / 100 * _locationMax) +
+              _relocationMax +
+              (salaryPercent / 100 * _salaryMax) +
+              (availabilityPercent / 100 * _availabilityMax);
+          final overallPercent = (totalAchieved / _totalMax * 100).clamp(
+            0.0,
+            100.0,
+          );
+
           return Stack(
             children: [
               Scaffold(
@@ -62,6 +473,32 @@ class _CareerPreferenceState extends State<CareerPreference> {
                     color: colors.headingColor,
                   ),
                   actions: [
+                    _overallPercentIndicator(
+                      overallPercent,
+                      colors,
+                      onTap: () => _showOverallPercentInfo(
+                        context: context,
+                        colors: colors,
+                        overallPercent: overallPercent,
+                        breakdown: [
+                          ('Job Role', _roleMax, rolePercent),
+                          ('Functional Area', _faMax, faPercent),
+                          ('Skills', _skillMax, skillPercent),
+                          ('Industry', _industryMax, industryPercent),
+                          ('Employment Type', _empTypeMax, empTypePercent),
+                          ('Shift Time', _shiftTimeMax, shiftTimePercent),
+                          ('Work Mode', _workModeMax, workModePercent),
+                          ('City', _locationMax, locationPercent),
+                          ('Relocation', _relocationMax, relocationPercent),
+                          ('Salary', _salaryMax, salaryPercent),
+                          (
+                            'Joining Availability',
+                            _availabilityMax,
+                            availabilityPercent,
+                          ),
+                        ],
+                      ),
+                    ),
                     IconButton(
                       icon: Icon(
                         Icons.info_outline_rounded,
@@ -118,44 +555,42 @@ class _CareerPreferenceState extends State<CareerPreference> {
 
                         // Preferred Job Role
                         _sectionCard(
+                          completionPercent: rolePercent,
                           trailing: "(Max 3)",
                           colors: colors,
                           icon: Icons.work_outline_rounded,
                           iconColor: chatAvatarPalette[1],
-                          title: 'Preferred Job Role*',
+                          title: 'Role*',
                           subtitle: 'Select job roles you are interested in',
-                          child: CustomTextFieldForCareerPreference(
-                            title: "Job Role",
-                            initialList: provider.selectedJobRole,
-                            onListChnaged: provider.updateJobRole,
-                            controller: provider.jobRoleController,
-                            name: PrefTextFieldType.JobRole,
-                            hintText:
-                                "Relationship Manager, Customer Support Executive, Credit Analyst",
-                            focusNode: provider.jobRoleFocusNode,
+                          child: CustomMultiSelectField(
+                            title: "Role",
+                            hintText: "Tap to select job roles",
+                            selectedItems: provider.selectedJobRole,
+                            onChanged: provider.updateJobRole,
+                            fetchAllOptions: _fetchJobRoleOptions,
                             maxSelection: 3,
                             maxSelectionMessage:
                                 "You can select a maximum of 3 job roles",
+                            subtitle: 'Select job roles you are interested in',
                           ),
                         ),
 
                         // Preferred Job Functional Area
                         _sectionCard(
+                          completionPercent: faPercent,
                           trailing: "(Max 3)",
                           colors: colors,
                           icon: Icons.category_outlined,
                           iconColor: chatAvatarPalette[4],
-                          title: 'Preferred Functional Area',
+                          title: 'Functional Area',
                           subtitle: 'Choose your preferred functional areas',
-                          child: CustomTextFieldForCareerPreference(
+                          child: CustomMultiSelectField(
                             title: "Functional Area",
-                            initialList: provider.selectedFunctionalAreas,
-                            onListChnaged: provider.updateFunctionalAreas,
-                            controller: provider.functionalAreaController,
-                            name: PrefTextFieldType.FunctionalArea,
-                            hintText:
-                                "Banking Operations, Voice Process, Retail Sales",
-                            focusNode: provider.functionalAreaFocusNode,
+                            subtitle: 'Choose your preferred functional areas',
+                            hintText: "Tap to select functional areas",
+                            selectedItems: provider.selectedFunctionalAreas,
+                            onChanged: provider.updateFunctionalAreas,
+                            fetchAllOptions: _fetchFunctionalAreaOptions,
                             maxSelection: 3,
                             maxSelectionMessage:
                                 "You can select a maximum of 3 functional areas",
@@ -164,41 +599,44 @@ class _CareerPreferenceState extends State<CareerPreference> {
 
                         // Skills
                         _sectionCard(
-                          trailing: '',
+                          completionPercent: skillPercent,
+                          trailing: "(Max 10)",
                           colors: colors,
                           icon: Icons.star_outline_rounded,
                           iconColor: chatAvatarPalette[3],
-                          title: 'Add skills that highlight your expertise',
+                          title: 'Highlight your expertise/Skills',
                           subtitle:
                               'Add atleast 3 skills for better recommendation.',
-                          child: CustomTextFieldForSkills(
-                            preSkill: true,
-                            controller: provider.skillsController,
-                            title: "Add Skills",
-                            hintText:
-                                "Banking Operations, Customer Service, Telsales.......",
-                            name: "skills",
-                            initialSkills: provider.initialSkills,
-                            onSkillsChanged: provider.onSkillsChanged,
+                          child: CustomMultiSelectField(
+                            title: 'Highlight your expertise/Skills',
+                            subtitle:
+                                'Add atleast 3 skills for better recommendation.',
+                            hintText: "Tap to add skills",
+                            selectedItems: provider.initialSkills,
+                            onChanged: provider.onSkillsChanged,
+                            fetchAllOptions: _fetchSkillOptions,
+                            maxSelection: 10,
+                            maxSelectionMessage:
+                                "You can select a maximum of 10 skill",
                           ),
                         ),
 
                         // Preferred Industry
                         _sectionCard(
+                          completionPercent: industryPercent,
                           trailing: "(Max 2)",
                           colors: colors,
                           icon: Icons.apartment_outlined,
                           iconColor: chatAvatarPalette[5],
-                          title: 'Preferred Industry',
+                          title: 'Industry',
                           subtitle: "Choose industries you'd like to work in",
-                          child: CustomTextFieldForCareerPreference(
-                            title: "Industries",
-                            initialList: provider.selectedIndustries,
-                            onListChnaged: provider.updateIndustry,
-                            controller: provider.industriesController,
-                            name: PrefTextFieldType.Industry,
-                            hintText: "BFSI, BPO / KPO, FinTech, Insurance",
-                            focusNode: provider.industriesFocusNode,
+                          child: CustomMultiSelectField(
+                            title: 'Industry',
+                            subtitle: "Choose industries you'd like to work in",
+                            hintText: "Tap to select industries",
+                            selectedItems: provider.selectedIndustries,
+                            onChanged: provider.updateIndustry,
+                            fetchAllOptions: _fetchIndustryOptions,
                             maxSelection: 2,
                             maxSelectionMessage:
                                 "You can select a maximum of 2 industries",
@@ -207,6 +645,7 @@ class _CareerPreferenceState extends State<CareerPreference> {
 
                         // Employment Type
                         _sectionCard(
+                          completionPercent: empTypePercent,
                           trailing: '',
                           colors: colors,
                           icon: Icons.badge_outlined,
@@ -251,6 +690,7 @@ class _CareerPreferenceState extends State<CareerPreference> {
 
                         // Shift Time
                         _sectionCard(
+                          completionPercent: shiftTimePercent,
                           trailing: '',
                           colors: colors,
                           icon: Icons.schedule_outlined,
@@ -291,11 +731,12 @@ class _CareerPreferenceState extends State<CareerPreference> {
 
                         // Preferred Work Mode
                         _sectionCard(
+                          completionPercent: workModePercent,
                           trailing: '',
                           colors: colors,
                           icon: Icons.laptop_mac_outlined,
                           iconColor: chatAvatarPalette[1],
-                          title: 'Preferred Work Mode',
+                          title: 'Work Mode',
                           subtitle: 'Select your preferred work mode',
                           child: Wrap(
                             children: [
@@ -320,25 +761,29 @@ class _CareerPreferenceState extends State<CareerPreference> {
 
                         // Preferred Location
                         _sectionCard(
-                          trailing: '',
+                          completionPercent: locationPercent,
+                          trailing: "(Max 5)",
                           colors: colors,
                           icon: Icons.location_on_outlined,
                           iconColor: chatAvatarPalette[2],
-                          title: 'Preferred City',
+                          title: 'City',
                           subtitle: 'Select your preferred location',
-                          child: CustomTextFieldForCareerPreference(
-                            title: "Preferred Locations",
-                            initialList: provider.preferredLocations,
-                            onListChnaged: provider.updatePreferredLocation,
-                            controller: provider.preferredLocationController,
-                            name: PrefTextFieldType.Location,
-                            hintText: "Mumbai, Thane, Navi Mumbai, Pune",
-                            focusNode: provider.preferredLocationFocusNode,
+                          child: CustomMultiSelectField(
+                            title: 'City',
+                            subtitle: 'Select your preferred location',
+                            hintText: "Tap to select preferred cities",
+                            selectedItems: provider.preferredLocations,
+                            onChanged: provider.updatePreferredLocation,
+                            fetchAllOptions: _fetchLocationOptions,
+                            maxSelection: 5,
+                            maxSelectionMessage:
+                                "You can select a maximum of 5 city",
                           ),
                         ),
 
                         // Relocation
                         _switch(
+                          completionPercent: relocationPercent,
                           colors: colors,
                           icon: Icons.flight_takeoff_rounded,
                           iconColor: chatAvatarPalette[0],
@@ -351,6 +796,7 @@ class _CareerPreferenceState extends State<CareerPreference> {
 
                         // Salary Range
                         _sectionCard(
+                          completionPercent: salaryPercent,
                           trailing: '',
                           colors: colors,
                           icon: Icons.currency_rupee_rounded,
@@ -363,21 +809,49 @@ class _CareerPreferenceState extends State<CareerPreference> {
                                 mainAxisAlignment:
                                     MainAxisAlignment.spaceBetween,
                                 children: [
-                                  _salaryBadge(
+                                  _SalaryEditableBadge(
                                     colors: colors,
                                     label: "Min",
-                                    value:
-                                        "₹${(provider.salaryRange.start / 100000).toStringAsFixed(1)} LPA",
+                                    valueLpa: safeSalaryRange.start / 100000,
+                                    onSubmitted: (lpa) {
+                                      final currentEndLpa =
+                                          safeSalaryRange.end / 100000;
+                                      final clamped = lpa.clamp(0.0, 50.0);
+                                      final newStartLpa =
+                                          clamped > currentEndLpa
+                                          ? currentEndLpa
+                                          : clamped;
+                                      provider.updateSalaryRange(
+                                        RangeValues(
+                                          newStartLpa * 100000,
+                                          safeSalaryRange.end,
+                                        ),
+                                      );
+                                    },
                                   ),
                                   Icon(
                                     Icons.arrow_right_alt_rounded,
                                     color: colors.subTitleColor,
                                   ),
-                                  _salaryBadge(
+                                  _SalaryEditableBadge(
                                     colors: colors,
                                     label: "Max",
-                                    value:
-                                        "₹${(provider.salaryRange.end / 100000).toStringAsFixed(1)} LPA",
+                                    valueLpa: safeSalaryRange.end / 100000,
+                                    onSubmitted: (lpa) {
+                                      final currentStartLpa =
+                                          safeSalaryRange.start / 100000;
+                                      final clamped = lpa.clamp(0.0, 50.0);
+                                      final newEndLpa =
+                                          clamped < currentStartLpa
+                                          ? currentStartLpa
+                                          : clamped;
+                                      provider.updateSalaryRange(
+                                        RangeValues(
+                                          safeSalaryRange.start,
+                                          newEndLpa * 100000,
+                                        ),
+                                      );
+                                    },
                                   ),
                                 ],
                               ),
@@ -400,7 +874,7 @@ class _CareerPreferenceState extends State<CareerPreference> {
                                     "₹${provider.salaryRange.start.toInt()}",
                                     "₹${provider.salaryRange.end.toInt()}",
                                   ), */
-                                  values: provider.salaryRange,
+                                  values: safeSalaryRange,
                                   min: 0,
                                   max: 5000000,
                                   divisions: 100,
@@ -420,6 +894,7 @@ class _CareerPreferenceState extends State<CareerPreference> {
                           provider.updateImmediateJoiner,
                         ), */
                         _sectionCard(
+                          completionPercent: availabilityPercent,
                           trailing: "",
                           colors: colors,
                           icon: Icons.event_available_outlined,
@@ -474,7 +949,6 @@ class _CareerPreferenceState extends State<CareerPreference> {
                           text:
                               'Your preferences help us show you the most relevant job opportunities.',
                         ),
-
                         // Save Button
                         Padding(
                           padding: const EdgeInsets.only(top: 4),
@@ -495,6 +969,12 @@ class _CareerPreferenceState extends State<CareerPreference> {
                               } else if (provider.selectedJobRole.isEmpty) {
                                 CustomSnackbar.show(
                                   "Please select atleast one role",
+                                  true,
+                                );
+                                return;
+                              } else if (provider.selectedSkills.isEmpty) {
+                                CustomSnackbar.show(
+                                  "Please select atleast one skill",
                                   true,
                                 );
                                 return;
@@ -580,6 +1060,7 @@ class _CareerPreferenceState extends State<CareerPreference> {
     required String subtitle,
     required Widget child,
     required String trailing,
+    double? completionPercent,
   }) {
     return Container(
       width: double.infinity,
@@ -595,6 +1076,7 @@ class _CareerPreferenceState extends State<CareerPreference> {
             title: title,
             subtitle: subtitle,
             trailing: trailing,
+            completionPercent: completionPercent,
           ),
           const SizedBox(height: 10),
           child,
@@ -637,19 +1119,16 @@ class _CareerPreferenceState extends State<CareerPreference> {
     required String title,
     required String subtitle,
     required String trailing,
+    double? completionPercent,
   }) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        Container(
-          width: 36,
-          height: 36,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: iconColor.withValues(alpha: 0.15),
-            shape: BoxShape.circle,
-          ),
-          child: Icon(icon, size: 18, color: iconColor),
+        _iconWithProgress(
+          colors: colors,
+          icon: icon,
+          iconColor: iconColor,
+          completionPercent: completionPercent,
         ),
         const SizedBox(width: 10),
         Expanded(
@@ -686,35 +1165,6 @@ class _CareerPreferenceState extends State<CareerPreference> {
     );
   }
 
-  Widget _salaryBadge({
-    required AppColors colors,
-    required String label,
-    required String value,
-  }) {
-    final accent = colors.darkBlue ?? Constants.darkBlue;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: accent.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: accent.withValues(alpha: 0.2)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          customText(title: label, fontSize: 10, color: colors.subTitleColor),
-          customText(
-            title: value,
-            fontSize: 14,
-            fontWeight: FontWeight.bold,
-            color: accent,
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _switch({
     required AppColors colors,
     required IconData icon,
@@ -723,6 +1173,7 @@ class _CareerPreferenceState extends State<CareerPreference> {
     required String subtitle,
     required bool value,
     required Function(bool) onChanged,
+    double? completionPercent,
   }) {
     return Container(
       width: double.infinity,
@@ -739,6 +1190,7 @@ class _CareerPreferenceState extends State<CareerPreference> {
               title: title,
               subtitle: subtitle,
               trailing: "",
+              completionPercent: completionPercent,
             ),
           ),
           Transform.scale(
@@ -752,5 +1204,178 @@ class _CareerPreferenceState extends State<CareerPreference> {
         ],
       ),
     );
+  }
+}
+
+/// Tap-to-edit Min/Max salary badge — shows "₹X.X LPA" normally, and swaps to
+/// a numeric-only text field in place when tapped. Committing (on blur, or
+/// when the keyboard/screen is tapped away) parses the typed LPA value and
+/// reports it back via [onSubmitted]; nothing else about the salary section
+/// (the slider, its range, its colors) is touched.
+class _SalaryEditableBadge extends StatefulWidget {
+  final AppColors colors;
+  final String label;
+  final double valueLpa;
+  final ValueChanged<double> onSubmitted;
+
+  const _SalaryEditableBadge({
+    required this.colors,
+    required this.label,
+    required this.valueLpa,
+    required this.onSubmitted,
+  });
+
+  @override
+  State<_SalaryEditableBadge> createState() => _SalaryEditableBadgeState();
+}
+
+class _SalaryEditableBadgeState extends State<_SalaryEditableBadge> {
+  final TextEditingController _controller = TextEditingController();
+  final FocusNode _focusNode = FocusNode();
+  bool _editing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _focusNode.addListener(_handleFocusChange);
+  }
+
+  @override
+  void dispose() {
+    _focusNode.removeListener(_handleFocusChange);
+    _focusNode.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _handleFocusChange() {
+    // Losing focus — whether from the keyboard closing or tapping elsewhere
+    // on screen — commits and exits edit mode.
+    if (!_focusNode.hasFocus && _editing) {
+      _commit();
+    }
+  }
+
+  String _displayValue(double value) {
+    final isWhole = value == value.roundToDouble();
+    return isWhole ? value.toStringAsFixed(0) : value.toStringAsFixed(1);
+  }
+
+  void _startEditing() {
+    _controller.text = _displayValue(widget.valueLpa);
+    _controller.selection = TextSelection.collapsed(
+      offset: _controller.text.length,
+    );
+    setState(() => _editing = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focusNode.requestFocus();
+    });
+  }
+
+  void _commit() {
+    final parsed = double.tryParse(_controller.text.trim());
+    setState(() => _editing = false);
+    if (parsed != null && parsed != widget.valueLpa) {
+      widget.onSubmitted(parsed);
+    }
+  }
+
+  /// Moves the slider live as the user types, instead of waiting for the
+  /// field to lose focus — every valid intermediate number (e.g. "7", then
+  /// "7.5") is applied immediately so the thumb visibly tracks what's typed.
+  void _handleLiveChange(String text) {
+    final parsed = double.tryParse(text.trim());
+    if (parsed != null && parsed != widget.valueLpa) {
+      widget.onSubmitted(parsed);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = widget.colors.darkBlue ?? Constants.darkBlue;
+    return GestureDetector(
+      onTap: _editing ? null : _startEditing,
+      child: Container(
+        // Fixed width so switching into/out of edit mode never resizes the
+        // badge — comfortably fits both "₹XX.X LPA" display text and the
+        // bare-number edit field.
+        width: 100,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: accent.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: accent.withValues(alpha: 0.2)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            customText(
+              title: widget.label,
+              fontSize: 10,
+              color: widget.colors.subTitleColor,
+            ),
+            _editing
+                ? SizedBox(
+                    height: 20,
+                    child: TextField(
+                      controller: _controller,
+                      focusNode: _focusNode,
+                      autofocus: true,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      inputFormatters: [_SalaryInputFormatter()],
+                      onChanged: _handleLiveChange,
+                      onSubmitted: (_) => _focusNode.unfocus(),
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                        color: accent,
+                      ),
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        contentPadding: EdgeInsets.zero,
+                        border: InputBorder.none,
+                      ),
+                    ),
+                  )
+                : customText(
+                    title: "₹${_displayValue(widget.valueLpa)} LPA",
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: accent,
+                  ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Enforces, per keystroke: no leading ".", at most 2 digits when there's no
+/// decimal point, and when a "." is present it may only appear right after
+/// exactly 1 digit with at most 1 digit following it (so "7", "45", and
+/// "7.5" are valid; ".5", "123", and "12.5" are not).
+class _SalaryInputFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final text = newValue.text;
+    if (text.isEmpty) return newValue;
+    if (!RegExp(r'^[0-9.]*$').hasMatch(text)) return oldValue;
+    if (text.startsWith('.')) return oldValue;
+    final dotCount = '.'.allMatches(text).length;
+    if (dotCount > 1) return oldValue;
+    if (dotCount == 0) {
+      return text.length > 2 ? oldValue : newValue;
+    }
+    final parts = text.split('.');
+    final before = parts[0];
+    final after = parts.length > 1 ? parts[1] : '';
+    if (before.length != 1 || after.length > 1) return oldValue;
+    return newValue;
   }
 }
