@@ -134,8 +134,8 @@ class CustomMultiSelectField extends StatelessWidget {
     final atCap = maxSelection != null && selectedItems.length >= maxSelection!;
 
     return Wrap(
-      spacing: 8,
-      runSpacing: 8,
+      spacing: 0,
+      runSpacing: 0,
       children: [
         ...selectedItems.map(
           (item) => CustomToggleButton(
