@@ -1,10 +1,28 @@
 // ignore_for_file: avoid_print, prefer_final_fields, use_build_context_synchronously, curly_braces_in_flow_control_structures
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:job_circle/global.dart';
 import 'package:job_circle/src/constants/enum.dart';
 import 'package:job_circle/src/model/career_preference_model.dart';
+import 'package:job_circle/src/model/dropdown_with_fallback_model.dart';
 import 'package:job_circle/src/services/career_preference/career_preference_services.dart';
 import 'package:job_circle/src/utils/shared_preference/shared_preference.dart';
+
+/// Per-field state for one `*DropdownWithFallback` dropdown (Job Role,
+/// Functional Area, Industry, or Skills) — kept private so each field gets
+/// its own isolated options/loading/error/fallback/debounce state without
+/// 4x copy-pasted top-level fields on [CareerPreferenceProvider].
+class _FallbackDropdownState {
+  List<DropdownOption> options = [];
+  bool isLoading = false;
+  String? error;
+  bool fallbackUsed = false;
+  Timer? debounce;
+
+  void cancelDebounce() => debounce?.cancel();
+}
 
 class CareerPreferenceProvider extends ChangeNotifier {
   final formKey = GlobalKey<FormState>();
@@ -33,6 +51,38 @@ class CareerPreferenceProvider extends ChangeNotifier {
   List<String> preferredLocations = [];
   List<String> selectedSkills = [];
   List<String> selectedFunctionalAreas = [];
+
+  // ---- Dropdown-with-fallback state (Job Role / Functional Area /
+  // Industry / Skills) ----
+  // Only each field's own bottom sheet reads these; selectedJobRole /
+  // selectedFunctionalAreas / selectedIndustries / selectedSkills above
+  // stay the single source of truth for the save payload, unchanged.
+  final _FallbackDropdownState _roleDropdown = _FallbackDropdownState();
+  final _FallbackDropdownState _functionalAreaDropdown =
+      _FallbackDropdownState();
+  final _FallbackDropdownState _industryDropdown = _FallbackDropdownState();
+  final _FallbackDropdownState _skillDropdown = _FallbackDropdownState();
+
+  List<DropdownOption> get jobRoleOptions => _roleDropdown.options;
+  bool get isLoadingRoles => _roleDropdown.isLoading;
+  String? get rolesError => _roleDropdown.error;
+  bool get rolesFallbackUsed => _roleDropdown.fallbackUsed;
+
+  List<DropdownOption> get functionalAreaOptions =>
+      _functionalAreaDropdown.options;
+  bool get isLoadingFunctionalAreas => _functionalAreaDropdown.isLoading;
+  String? get functionalAreaError => _functionalAreaDropdown.error;
+  bool get functionalAreaFallbackUsed => _functionalAreaDropdown.fallbackUsed;
+
+  List<DropdownOption> get industryOptions => _industryDropdown.options;
+  bool get isLoadingIndustries => _industryDropdown.isLoading;
+  String? get industryError => _industryDropdown.error;
+  bool get industryFallbackUsed => _industryDropdown.fallbackUsed;
+
+  List<DropdownOption> get skillOptions => _skillDropdown.options;
+  bool get isLoadingSkills => _skillDropdown.isLoading;
+  String? get skillError => _skillDropdown.error;
+  bool get skillFallbackUsed => _skillDropdown.fallbackUsed;
 
   bool _day = false, _night = false, _rotational = false, _flexible = false;
 
@@ -188,6 +238,137 @@ class CareerPreferenceProvider extends ChangeNotifier {
   }
 
   //----------------------------
+  // DROPDOWN WITH FALLBACK (Job Role / Functional Area / Industry / Skills)
+  //----------------------------
+
+  /// Shared fetch logic for any one `*DropdownWithFallback` field: fetches
+  /// (optionally filtered by [q]) and always merges in whatever is
+  /// currently selected — including items sourced from MOM and not in the
+  /// live JOBS/fallback list — so previously selected items never disappear
+  /// or get unchecked, whether the sheet was just reopened or the user is
+  /// mid-search.
+  Future<void> _fetchDropdownOptions({
+    required _FallbackDropdownState state,
+    required String endpointUrl,
+    required List<String> Function() selectedItemsGetter,
+    String? q,
+  }) async {
+    final trimmed = (q ?? '').trim();
+    final capped = trimmed.length > 100 ? trimmed.substring(0, 100) : trimmed;
+
+    state.isLoading = true;
+    state.error = null;
+    notifyListeners();
+
+    try {
+      final response = await CareerPreferenceService.fetchDropdownWithFallback(
+        endpointUrl,
+        q: capped.isEmpty ? null : capped,
+        limit: 50,
+      );
+      state.fallbackUsed = response.fallbackUsed;
+
+      final merged = <DropdownOption>[...response.items];
+      for (final selected in selectedItemsGetter()) {
+        final normalized = selected.trim().toLowerCase();
+        final alreadyPresent = merged.any(
+          (o) => o.value.trim().toLowerCase() == normalized,
+        );
+        if (!alreadyPresent) {
+          merged.add(
+            DropdownOption(value: selected, label: selected, source: 'MOM'),
+          );
+        }
+      }
+      state.options = merged;
+    } catch (_) {
+      state.error = 'Could not load options';
+    } finally {
+      state.isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  /// Debounced (350ms) search entry point shared by every
+  /// `*DropdownWithFallback` field's bottom sheet search box — avoids
+  /// firing a request on every keystroke.
+  void _searchDropdownOptions({
+    required _FallbackDropdownState state,
+    required String endpointUrl,
+    required List<String> Function() selectedItemsGetter,
+    required String query,
+  }) {
+    state.cancelDebounce();
+    state.debounce = Timer(const Duration(milliseconds: 350), () {
+      _fetchDropdownOptions(
+        state: state,
+        endpointUrl: endpointUrl,
+        selectedItemsGetter: selectedItemsGetter,
+        q: query,
+      );
+    });
+  }
+
+  Future<void> fetchJobRoleOptions({String? q}) => _fetchDropdownOptions(
+    state: _roleDropdown,
+    endpointUrl: GlobalConstants.getJobRolesDropdownWithFallback,
+    selectedItemsGetter: () => selectedJobRole,
+    q: q,
+  );
+
+  void searchJobRoles(String query) => _searchDropdownOptions(
+    state: _roleDropdown,
+    endpointUrl: GlobalConstants.getJobRolesDropdownWithFallback,
+    selectedItemsGetter: () => selectedJobRole,
+    query: query,
+  );
+
+  Future<void> fetchFunctionalAreaOptions({String? q}) =>
+      _fetchDropdownOptions(
+        state: _functionalAreaDropdown,
+        endpointUrl: GlobalConstants.getFunctionalAreaDropdownWithFallback,
+        selectedItemsGetter: () => selectedFunctionalAreas,
+        q: q,
+      );
+
+  void searchFunctionalAreas(String query) => _searchDropdownOptions(
+    state: _functionalAreaDropdown,
+    endpointUrl: GlobalConstants.getFunctionalAreaDropdownWithFallback,
+    selectedItemsGetter: () => selectedFunctionalAreas,
+    query: query,
+  );
+
+  Future<void> fetchIndustryOptionsWithFallback({String? q}) =>
+      _fetchDropdownOptions(
+        state: _industryDropdown,
+        endpointUrl: GlobalConstants.getIndustryDropdownWithFallback,
+        selectedItemsGetter: () => selectedIndustries,
+        q: q,
+      );
+
+  void searchIndustries(String query) => _searchDropdownOptions(
+    state: _industryDropdown,
+    endpointUrl: GlobalConstants.getIndustryDropdownWithFallback,
+    selectedItemsGetter: () => selectedIndustries,
+    query: query,
+  );
+
+  Future<void> fetchSkillOptionsWithFallback({String? q}) =>
+      _fetchDropdownOptions(
+        state: _skillDropdown,
+        endpointUrl: GlobalConstants.getSkillsDropdownWithFallback,
+        selectedItemsGetter: () => selectedSkills,
+        q: q,
+      );
+
+  void searchSkills(String query) => _searchDropdownOptions(
+    state: _skillDropdown,
+    endpointUrl: GlobalConstants.getSkillsDropdownWithFallback,
+    selectedItemsGetter: () => selectedSkills,
+    query: query,
+  );
+
+  //----------------------------
   // FETCH API
   //----------------------------
 
@@ -211,9 +392,11 @@ class CareerPreferenceProvider extends ChangeNotifier {
       selectedFunctionalAreas = _model.functionalArea ?? [];
       preferredLocations = _model.location ?? [];
       selectedSkills = _model.skills ?? [];
-      if (isFromDrawer) {
-        _jobPrefEnable = _model.enable ?? false;
-      }
+      // Always sync from backend truth, regardless of which screen
+      // triggered this fetch — gating this on isFromDrawer left the
+      // toggle stale whenever a non-drawer fetch (profile tab, missing-
+      // info card, etc.) ran without a drawer fetch resyncing it after.
+      _jobPrefEnable = _model.enable ?? false;
       // Clamped to the RangeSlider's own [0, 5000000] bounds (UI shows this
       // as 0-50 LPA) so a bad/out-of-range value already sitting on the
       // backend — from any prior client bug, bad input, etc. — can never
@@ -282,10 +465,9 @@ class CareerPreferenceProvider extends ChangeNotifier {
     setLoading(false);
 
     if (success) {
+      // fetchCareerPreference already resyncs _jobPrefEnable from the
+      // backend unconditionally, so no extra re-set is needed here.
       await fetchCareerPreference(isFromDrawer);
-      if (isFromDrawer && _model.enable == true) {
-        updateJobPrefEnable(true);
-      }
     }
   }
 
@@ -392,6 +574,17 @@ class CareerPreferenceProvider extends ChangeNotifier {
     selectedFunctionalAreas.clear();
     preferredLocations.clear();
     selectedSkills.clear();
+    for (final state in [
+      _roleDropdown,
+      _functionalAreaDropdown,
+      _industryDropdown,
+      _skillDropdown,
+    ]) {
+      state.options.clear();
+      state.isLoading = false;
+      state.error = null;
+      state.fallbackUsed = false;
+    }
     salaryRange = const RangeValues(0, 0);
     openToRelocation = false;
     immediateJoiner = false;
@@ -416,6 +609,10 @@ class CareerPreferenceProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    _roleDropdown.cancelDebounce();
+    _functionalAreaDropdown.cancelDebounce();
+    _industryDropdown.cancelDebounce();
+    _skillDropdown.cancelDebounce();
     jobRoleController.dispose();
     functionalAreaController.dispose();
     preferredLocationController.dispose();

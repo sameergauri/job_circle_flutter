@@ -197,8 +197,12 @@ class GlobalConstants {
   // fetch data for textfield...
   static const getIndustry =
       '$_baseurl/api/v1/recommendations/getIndustryDropdown';
+  static const getIndustryDropdownWithFallback =
+      '$_baseurl/api/v1/recommendations/getIndustryDropdownWithFallback';
   static const getJobrole =
       '$_baseurl/api/v1/recommendations/getJobRolesDropdown';
+  static const getJobRolesDropdownWithFallback =
+      '$_baseurl/api/v1/recommendations/getJobRolesDropdownWithFallback';
   static const getWorkMode =
       '$_baseurl/api/v1/recommendations/getWorkTypeDropdown';
   static const getShiftTime =
@@ -207,6 +211,10 @@ class GlobalConstants {
       '$_baseurl/api/v1/recommendations/getLocationDropdown';
   static const getFunctionalArea =
       '$_baseurl/api/v1/recommendations/getFunctionalAreaDropdown';
+  static const getFunctionalAreaDropdownWithFallback =
+      '$_baseurl/api/v1/recommendations/getFunctionalAreaDropdownWithFallback';
+  static const getSkillsDropdownWithFallback =
+      '$_baseurl/api/v1/recommendations/getSkillsDropdownWithFallback';
   //
   //
   // TODO:: Job share option api.

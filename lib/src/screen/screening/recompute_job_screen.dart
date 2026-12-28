@@ -5,6 +5,7 @@ import 'package:job_circle/src/model/screening/user_job_compo_model.dart';
 import 'package:job_circle/src/provider/screening/cv_screening_provider.dart';
 import 'package:job_circle/src/screen/screening/cv_profile_edit.dart'; // Import aapki JobSelectionBottomSheet ke liye
 import 'package:job_circle/src/utils/shared_preference/shared_preference.dart';
+import 'package:job_circle/src/widgets/list_tile/custom_expansion_list_tile.dart';
 import 'package:job_circle/src/widgets/text/custom_text.dart';
 import 'package:provider/provider.dart';
 
@@ -312,8 +313,7 @@ class _RecomputeJobsScreenState extends State<RecomputeJobsScreen> {
                               const SizedBox(width: 10),
                               Expanded(
                                 child: Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.start,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     customText(
                                       title: 'Debug Mode',
@@ -815,7 +815,7 @@ class _RecomputeJobsScreenState extends State<RecomputeJobsScreen> {
       ),
       child: Theme(
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-        child: ExpansionTile(
+        child: CustomExpansionTile(
           tilePadding: const EdgeInsets.symmetric(horizontal: 14),
           childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
           leading: const Icon(
@@ -1204,8 +1204,7 @@ class _RecomputeJobsScreenState extends State<RecomputeJobsScreen> {
                         ],
                       ],
                     ),
-                    if (result.reason != null &&
-                        result.reason!.isNotEmpty) ...[
+                    if (result.reason != null && result.reason!.isNotEmpty) ...[
                       const SizedBox(height: 4),
                       customText(
                         title: result.reason!,
@@ -1270,10 +1269,7 @@ class _RecomputeJobsScreenState extends State<RecomputeJobsScreen> {
                 color: Color(0xFF1E293B),
               ),
               Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 3,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
                   color: const Color(0xFFEEF2FF),
                   borderRadius: BorderRadius.circular(6),
@@ -1358,7 +1354,8 @@ class _RecomputeJobsScreenState extends State<RecomputeJobsScreen> {
           ),
           const SizedBox(height: 4),
           customText(
-            title: 'Candidate: ${RecomputeDebugScoreComponent.describe(c.candidateSide)}',
+            title:
+                'Candidate: ${RecomputeDebugScoreComponent.describe(c.candidateSide)}',
             fontSize: 10,
             color: const Color(0xFF94A3B8),
           ),

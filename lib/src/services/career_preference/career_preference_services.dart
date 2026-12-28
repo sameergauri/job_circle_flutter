@@ -5,8 +5,39 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:job_circle/global.dart';
 import 'package:job_circle/src/model/career_preference_model.dart';
+import 'package:job_circle/src/model/dropdown_with_fallback_model.dart';
 
 class CareerPreferenceService {
+  // -----------------------------
+  // DROPDOWN WITH FALLBACK (Job Role / Functional Area / Industry / Skills
+  // all share this exact endpoint contract — only the base URL differs)
+  // -----------------------------
+  static Future<DropdownWithFallbackResponse> fetchDropdownWithFallback(
+    String endpointUrl, {
+    String? q,
+    int limit = 50,
+  }) async {
+    final trimmedQuery = q?.trim();
+    final cappedQuery = (trimmedQuery != null && trimmedQuery.length > 100)
+        ? trimmedQuery.substring(0, 100)
+        : trimmedQuery;
+    int clampedLimit = limit;
+    if (clampedLimit < 1) clampedLimit = 1;
+    if (clampedLimit > 200) clampedLimit = 200;
+
+    final uri = Uri.parse(endpointUrl).replace(
+      queryParameters: {
+        if (cappedQuery != null && cappedQuery.isNotEmpty) 'q': cappedQuery,
+        'limit': clampedLimit.toString(),
+      },
+    );
+
+    final response = await http.get(uri);
+    if (response.statusCode == 200) {
+      return DropdownWithFallbackResponse.fromJson(jsonDecode(response.body));
+    }
+    throw Exception('Could not load options');
+  }
   // -----------------------------
   // FETCH
   // -----------------------------

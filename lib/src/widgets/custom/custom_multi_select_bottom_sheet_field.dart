@@ -183,6 +183,7 @@ class _MultiSelectBottomSheetBody extends StatefulWidget {
 class _MultiSelectBottomSheetBodyState
     extends State<_MultiSelectBottomSheetBody> {
   final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
   late List<String> _selected;
   List<String> _allOptions = [];
   bool _isLoading = true;
@@ -195,6 +196,12 @@ class _MultiSelectBottomSheetBodyState
     super.initState();
     _selected = List.from(widget.initiallySelected);
     _load();
+    // Auto-focus the search field so the keyboard opens the instant the
+    // sheet appears, letting the user type straight away.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      FocusScope.of(context).requestFocus(_searchFocusNode);
+    });
   }
 
   Future<void> _load() async {
@@ -217,6 +224,7 @@ class _MultiSelectBottomSheetBodyState
   @override
   void dispose() {
     _searchController.dispose();
+    _searchFocusNode.dispose();
     super.dispose();
   }
 
@@ -396,6 +404,7 @@ class _MultiSelectBottomSheetBodyState
             const SizedBox(height: 14),
             CustomTextFieldforAll(
               controller: _searchController,
+              focusNode: _searchFocusNode,
               hint: 'Search',
               isSearch: true,
               isSearchBar: true,

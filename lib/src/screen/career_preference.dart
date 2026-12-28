@@ -15,6 +15,7 @@ import 'package:job_circle/src/services/navigation/navigation_services.dart';
 import 'package:job_circle/src/widgets/button/custom_button_for_save.dart';
 import 'package:job_circle/src/widgets/button/custom_full_size_button.dart';
 import 'package:job_circle/src/widgets/custom/custom_multi_select_bottom_sheet_field.dart';
+import 'package:job_circle/src/widgets/custom/fallback_dropdown_multi_select_field.dart';
 import 'package:job_circle/src/widgets/text/custom_text.dart';
 import 'package:provider/provider.dart';
 
@@ -329,38 +330,8 @@ class _CareerPreferenceState extends State<CareerPreference> {
     throw Exception('Failed to retrieve suggestions');
   }
 
-  Future<List<String>> _fetchJobRoleOptions() =>
-      _fetchDropdownOptions(GlobalConstants.getJobrole);
-
-  Future<List<String>> _fetchFunctionalAreaOptions() =>
-      _fetchDropdownOptions(GlobalConstants.getFunctionalArea);
-
-  Future<List<String>> _fetchIndustryOptions() =>
-      _fetchDropdownOptions(GlobalConstants.getIndustry);
-
   Future<List<String>> _fetchLocationOptions() =>
       _fetchDropdownOptions(GlobalConstants.getLocation);
-
-  Future<List<String>> _fetchSkillOptions() async {
-    final response = await http.post(
-      Uri.parse(
-        '${GlobalConstants.fetchmasterdatasuggestionurl}skills&pageNumber=1&pageSize=10000',
-      ),
-    );
-    if (response.statusCode == 200) {
-      final data = json.decode(response.body) as Map<String, dynamic>;
-      final List<dynamic> content = data['resultData']['masterData']['content'];
-      final values = <String>[];
-      for (final entry in content) {
-        final value = entry['value']?.toString();
-        if (value != null && value.isNotEmpty && !values.contains(value)) {
-          values.add(value);
-        }
-      }
-      return values;
-    }
-    throw Exception('Failed to retrieve suggestions');
-  }
 
   @override
   void initState() {
@@ -562,16 +533,22 @@ class _CareerPreferenceState extends State<CareerPreference> {
                           iconColor: chatAvatarPalette[1],
                           title: 'Role*',
                           subtitle: 'Select job roles you are interested in',
-                          child: CustomMultiSelectField(
-                            title: "Role",
+                          child: FallbackDropdownMultiSelectField(
+                            sheetTitle: 'Role',
+                            sheetSubtitle:
+                                'Select job roles you are interested in',
                             hintText: "Tap to select job roles",
-                            selectedItems: provider.selectedJobRole,
-                            onChanged: provider.updateJobRole,
-                            fetchAllOptions: _fetchJobRoleOptions,
                             maxSelection: 3,
                             maxSelectionMessage:
                                 "You can select a maximum of 3 job roles",
-                            subtitle: 'Select job roles you are interested in',
+                            selectedOf: (p) => p.selectedJobRole,
+                            onChanged: (p, v) => p.updateJobRole(v),
+                            optionsOf: (p) => p.jobRoleOptions,
+                            isLoadingOf: (p) => p.isLoadingRoles,
+                            errorOf: (p) => p.rolesError,
+                            fallbackUsedOf: (p) => p.rolesFallbackUsed,
+                            fetchOf: (p, {q}) => p.fetchJobRoleOptions(q: q),
+                            searchOf: (p, q) => p.searchJobRoles(q),
                           ),
                         ),
 
@@ -584,16 +561,23 @@ class _CareerPreferenceState extends State<CareerPreference> {
                           iconColor: chatAvatarPalette[4],
                           title: 'Functional Area',
                           subtitle: 'Choose your preferred functional areas',
-                          child: CustomMultiSelectField(
-                            title: "Functional Area",
-                            subtitle: 'Choose your preferred functional areas',
+                          child: FallbackDropdownMultiSelectField(
+                            sheetTitle: 'Functional Area',
+                            sheetSubtitle:
+                                'Choose your preferred functional areas',
                             hintText: "Tap to select functional areas",
-                            selectedItems: provider.selectedFunctionalAreas,
-                            onChanged: provider.updateFunctionalAreas,
-                            fetchAllOptions: _fetchFunctionalAreaOptions,
                             maxSelection: 3,
                             maxSelectionMessage:
                                 "You can select a maximum of 3 functional areas",
+                            selectedOf: (p) => p.selectedFunctionalAreas,
+                            onChanged: (p, v) => p.updateFunctionalAreas(v),
+                            optionsOf: (p) => p.functionalAreaOptions,
+                            isLoadingOf: (p) => p.isLoadingFunctionalAreas,
+                            errorOf: (p) => p.functionalAreaError,
+                            fallbackUsedOf: (p) => p.functionalAreaFallbackUsed,
+                            fetchOf: (p, {q}) =>
+                                p.fetchFunctionalAreaOptions(q: q),
+                            searchOf: (p, q) => p.searchFunctionalAreas(q),
                           ),
                         ),
 
@@ -607,17 +591,23 @@ class _CareerPreferenceState extends State<CareerPreference> {
                           title: 'Highlight your expertise/Skills',
                           subtitle:
                               'Add atleast 3 skills for better recommendation.',
-                          child: CustomMultiSelectField(
-                            title: 'Highlight your expertise/Skills',
-                            subtitle:
+                          child: FallbackDropdownMultiSelectField(
+                            sheetTitle: 'Skills',
+                            sheetSubtitle:
                                 'Add atleast 3 skills for better recommendation.',
                             hintText: "Tap to add skills",
-                            selectedItems: provider.initialSkills,
-                            onChanged: provider.onSkillsChanged,
-                            fetchAllOptions: _fetchSkillOptions,
                             maxSelection: 10,
                             maxSelectionMessage:
                                 "You can select a maximum of 10 skill",
+                            selectedOf: (p) => p.initialSkills,
+                            onChanged: (p, v) => p.onSkillsChanged(v),
+                            optionsOf: (p) => p.skillOptions,
+                            isLoadingOf: (p) => p.isLoadingSkills,
+                            errorOf: (p) => p.skillError,
+                            fallbackUsedOf: (p) => p.skillFallbackUsed,
+                            fetchOf: (p, {q}) =>
+                                p.fetchSkillOptionsWithFallback(q: q),
+                            searchOf: (p, q) => p.searchSkills(q),
                           ),
                         ),
 
@@ -630,16 +620,23 @@ class _CareerPreferenceState extends State<CareerPreference> {
                           iconColor: chatAvatarPalette[5],
                           title: 'Industry',
                           subtitle: "Choose industries you'd like to work in",
-                          child: CustomMultiSelectField(
-                            title: 'Industry',
-                            subtitle: "Choose industries you'd like to work in",
+                          child: FallbackDropdownMultiSelectField(
+                            sheetTitle: 'Industry',
+                            sheetSubtitle:
+                                "Choose industries you'd like to work in",
                             hintText: "Tap to select industries",
-                            selectedItems: provider.selectedIndustries,
-                            onChanged: provider.updateIndustry,
-                            fetchAllOptions: _fetchIndustryOptions,
                             maxSelection: 2,
                             maxSelectionMessage:
                                 "You can select a maximum of 2 industries",
+                            selectedOf: (p) => p.selectedIndustries,
+                            onChanged: (p, v) => p.updateIndustry(v),
+                            optionsOf: (p) => p.industryOptions,
+                            isLoadingOf: (p) => p.isLoadingIndustries,
+                            errorOf: (p) => p.industryError,
+                            fallbackUsedOf: (p) => p.industryFallbackUsed,
+                            fetchOf: (p, {q}) =>
+                                p.fetchIndustryOptionsWithFallback(q: q),
+                            searchOf: (p, q) => p.searchIndustries(q),
                           ),
                         ),
 
