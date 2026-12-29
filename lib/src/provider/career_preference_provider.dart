@@ -588,6 +588,11 @@ class CareerPreferenceProvider extends ChangeNotifier {
     salaryRange = const RangeValues(0, 0);
     openToRelocation = false;
     immediateJoiner = false;
+    fifteenDays = false;
+    thirtyDays = false;
+    fortyFiveDays = false;
+    sixtyDays = false;
+    ninetyDays = false;
     fullTime = false;
     flexible = false;
     partTime = false;

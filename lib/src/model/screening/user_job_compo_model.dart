@@ -1,3 +1,10 @@
+/// Safely reads a JSON value expected to be a list. The debug-recompute
+/// backend sometimes serializes an empty collection as `{}` instead of
+/// `[]`, which crashes a plain `as List?` cast (a non-null, non-List value
+/// still fails that cast) — so any shape other than a real List falls back
+/// to empty instead of throwing.
+List<dynamic> _asJsonList(dynamic value) => value is List ? value : [];
+
 class RecomputeRecommendationResponse {
   final String resultKey;
   final List<RecomputedJobItem> resultData;
@@ -21,7 +28,7 @@ class RecomputeRecommendationResponse {
     if (data is Map<String, dynamic>) {
       // debug=true shape: resultData = { results: [...], debug: {...} }
       results = List<RecomputedJobItem>.from(
-        (data['results'] as List? ?? []).map(
+        _asJsonList(data['results']).map(
           (x) => RecomputedJobItem.fromJson(x),
         ),
       );
@@ -153,7 +160,7 @@ class RecomputeDebugInfo {
           : null,
       summary: json['summary'] ?? '',
       jobs: List<RecomputeDebugJob>.from(
-        (json['jobs'] as List? ?? []).map((x) => RecomputeDebugJob.fromJson(x)),
+        _asJsonList(json['jobs']).map((x) => RecomputeDebugJob.fromJson(x)),
       ),
     );
   }
@@ -209,7 +216,7 @@ class RecomputeDebugUser {
       currentSeniorityLevel: json['currentSeniorityLevel'] ?? 0,
       // Backend key literally contains "(newest first)".
       experiences: List<RecomputeDebugExperience>.from(
-        (json['experiences (newest first)'] as List? ?? []).map(
+        _asJsonList(json['experiences (newest first)']).map(
           (x) => RecomputeDebugExperience.fromJson(x),
         ),
       ),
@@ -310,7 +317,7 @@ class RecomputeDebugJob {
             )
           : null,
       hardFilters: List<RecomputeDebugHardFilter>.from(
-        (json['hardFilters'] as List? ?? []).map(
+        _asJsonList(json['hardFilters']).map(
           (x) => RecomputeDebugHardFilter.fromJson(x),
         ),
       ),
@@ -348,7 +355,7 @@ class RecomputeDebugScoring {
     return RecomputeDebugScoring(
       track: json['track']?.toString() ?? '',
       components: List<RecomputeDebugScoreComponent>.from(
-        (json['components'] as List? ?? []).map(
+        _asJsonList(json['components']).map(
           (x) =>
               RecomputeDebugScoreComponent.fromJson(x as Map<String, dynamic>),
         ),
