@@ -9,7 +9,7 @@ import 'package:job_circle/src/constants/colors.dart';
 import 'package:job_circle/src/constants/enum.dart';
 import 'package:job_circle/src/provider/career_preference_provider.dart';
 import 'package:job_circle/src/provider/job_provider/job_page_provider.dart';
-import 'package:job_circle/src/screen/home_page.dart';
+import 'package:job_circle/src/screen/bottom_nav_bar.dart';
 import 'package:job_circle/src/screen/login_and_signup/login/login.dart';
 import 'package:job_circle/src/screen/login_and_signup/signup/no_profile/basic_simple_detail_page.dart';
 import 'package:job_circle/src/services/deeplink/deeplink_service.dart';
@@ -164,7 +164,7 @@ class Utils {
         // 🔴 Safe Connection Call for chat
        // await connectChatSafely();
         // Navigate to Home Screen
-        NavigationService.pushAndRemoveUntil(HomeScreen());
+        NavigationService.pushAndRemoveUntil(BottomNavBar());
         // 2. Ab check karo aur deep link screen push karo
         checkAndTriggerDeepLink();
       }
@@ -188,7 +188,7 @@ class Utils {
         // 🔴 Safe Connection Call for chat
        // await connectChatSafely();
         // Navigate to Home Screen
-        NavigationService.pushAndRemoveUntil(HomeScreen());
+        NavigationService.pushAndRemoveUntil(BottomNavBar());
       }
     }
   }

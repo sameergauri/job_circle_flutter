@@ -10,7 +10,7 @@ import 'package:job_circle/src/constants/enum.dart';
 import 'package:job_circle/src/model/ats/ats_applied_page_model.dart';
 import 'package:job_circle/src/provider/ats/ats_applied_job_page_provider.dart';
 import 'package:job_circle/src/screen/Jobs/job_detail_page.dart';
-import 'package:job_circle/src/screen/home_page.dart';
+import 'package:job_circle/src/screen/bottom_nav_bar.dart';
 import 'package:job_circle/src/services/navigation/navigation_services.dart';
 import 'package:job_circle/src/widgets/text/custom_text.dart';
 import 'package:provider/provider.dart';
@@ -322,7 +322,7 @@ class _AtsAppliedPageState extends State<AtsAppliedPage> {
                         }, colors)
                       : tab.contains("Not Shortlisted")
                       ? customButton(item, "More Jobs", () async {
-                          NavigationService.pushAndRemoveUntil(HomeScreen());
+                          NavigationService.pushAndRemoveUntil(BottomNavBar());
                         }, colors)
                       : null,
                 ),

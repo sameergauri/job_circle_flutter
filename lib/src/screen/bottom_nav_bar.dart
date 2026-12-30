@@ -6,18 +6,19 @@ import 'package:job_circle/custom_icon_url.dart';
 import 'package:job_circle/src/constants/colors.dart';
 import 'package:job_circle/src/screen/Jobs/job_home_page.dart';
 import 'package:job_circle/src/screen/ats/ats_home_page.dart';
+import 'package:job_circle/src/screen/home_screen..dart';
 import 'package:job_circle/src/services/cache_clear_and_app_version/cache_clear_and_app_version_service.dart';
 import 'package:job_circle/src/widgets/custom_drawer.dart';
 import 'package:job_circle/src/widgets/text/custom_text.dart';
 
-class HomeScreen extends StatefulWidget {
-  HomeScreen({super.key});
+class BottomNavBar extends StatefulWidget {
+  BottomNavBar({super.key});
 
   @override
-  State<HomeScreen> createState() => _HomeScreenState();
+  State<BottomNavBar> createState() => _BottomNavBarState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _BottomNavBarState extends State<BottomNavBar> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   @override
   void initState() {
@@ -33,6 +34,7 @@ class _HomeScreenState extends State<HomeScreen> {
   int currentIndex = 0;
 
   late final List<Widget> pages = [
+    HomeScreen(),
     JobHomePage(scaffoldKey: _scaffoldKey), // new job page as per new api
     const ATSHomePage(),
     //  ELearingHomePage()
@@ -67,14 +69,15 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceAround,
           children: [
+            navItem(CustomAssetUrl.homepageicon, "Home", 0, colors,    CustomIconUrl.jobicon,),
             navItem(
               CustomAssetUrl.jobicon,
               "JOBS",
-              0,
+              1,
               colors,
               CustomIconUrl.jobicon,
             ),
-            navItem(CustomAssetUrl.atsicon, "ATS", 1, colors, ""),
+            navItem(CustomAssetUrl.atsicon, "ATS", 2, colors, ""),
           ],
         ),
       ),

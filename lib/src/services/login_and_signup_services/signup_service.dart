@@ -7,7 +7,7 @@ import 'package:job_circle/global.dart';
 import 'package:job_circle/src/constants/custom_snackbar.dart';
 import 'package:job_circle/src/constants/enum.dart';
 import 'package:job_circle/src/model/user_profile/create_user_model.dart';
-import 'package:job_circle/src/screen/home_page.dart';
+import 'package:job_circle/src/screen/bottom_nav_bar.dart';
 import 'package:job_circle/src/services/cache_clear_and_app_version/cache_clear_and_app_version_service.dart';
 import 'package:job_circle/src/services/navigation/navigation_services.dart';
 import 'package:job_circle/src/utils/shared_preference/shared_preference.dart';
@@ -98,7 +98,7 @@ class SignupService {
         }
         // ---------------------------------------------------------
         // Navigate to Home Screen
-        NavigationService.pushAndRemoveUntil(HomeScreen());
+        NavigationService.pushAndRemoveUntil(BottomNavBar());
         return true; // ✅ success
       } else {
         print(requestBody);
