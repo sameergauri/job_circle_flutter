@@ -20,6 +20,9 @@ class _RecomputeJobsScreenState extends State<RecomputeJobsScreen> {
   int? _userId;
   bool _isLoadingUser = true;
   bool _debugMode = false;
+  // Which of the 3 scoring-mode buttons is currently running, so only that
+  // one shows its spinner while the others just stay disabled.
+  String? _activeMode;
 
   @override
   void initState() {
@@ -60,6 +63,93 @@ class _RecomputeJobsScreenState extends State<RecomputeJobsScreen> {
     );
   }
 
+  /// Runs recompute for one of the 3 scoring modes:
+  /// - `null` (Mix): `.../jobs` — profile + job preference combined.
+  /// - `'careerpreference'` (CP): `.../jobs/careerpreference` — job
+  ///   preference data only.
+  /// - `'profileexperience'` (Profile): `.../jobs/profileexperience` —
+  ///   profile/experience data only.
+  /// All 3 share the same request/response shape, so the rest of the screen
+  /// (debug insights, results list) needs no change based on which was run.
+  Future<void> _runRecompute(String? mode) async {
+    if (_userId == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: customText(
+            title: 'User ID missing in local storage',
+            color: Colors.white,
+          ),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+      return;
+    }
+
+    final provider = context.read<CvScreeningProvider>();
+    setState(() => _activeMode = mode);
+    final success = await provider.triggerRecomputeJobs(
+      _userId!,
+      debug: _debugMode,
+      mode: mode,
+    );
+    if (!mounted) return;
+    setState(() => _activeMode = null);
+
+    if (!success && provider.recomputeError != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: customText(
+            title: provider.recomputeError!,
+            color: Colors.white,
+          ),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+    }
+  }
+
+  Widget _buildModeButton({
+    required String label,
+    required String? mode,
+    required Color color,
+    required bool anyLoading,
+  }) {
+    final isThisLoading = anyLoading && _activeMode == mode;
+    return Expanded(
+      child: SizedBox(
+        height: 48,
+        child: ElevatedButton(
+          onPressed: (_isLoadingUser || anyLoading)
+              ? null
+              : () => _runRecompute(mode),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: color,
+            disabledBackgroundColor: color.withValues(alpha: 0.5),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+            elevation: 0,
+          ),
+          child: isThisLoading
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    color: Colors.white,
+                    strokeWidth: 2,
+                  ),
+                )
+              : customText(
+                  title: label,
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 14,
+                ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.appColors;
@@ -89,79 +179,43 @@ class _RecomputeJobsScreenState extends State<RecomputeJobsScreen> {
           color: Colors.white,
           border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
         ),
-        child: SizedBox(
-          height: 48,
-          child: ElevatedButton(
-            onPressed: (_isLoadingUser || provider.isRecomputing)
-                ? null
-                : () async {
-                    if (_userId == null) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: customText(
-                            title: 'User ID missing in local storage',
-                            color: Colors.white,
-                          ),
-                          backgroundColor: Colors.redAccent,
-                        ),
-                      );
-                      return;
-                    }
-
-                    final success = await provider.triggerRecomputeJobs(
-                      _userId!,
-                      debug: _debugMode,
-                    );
-                    if (!mounted) return;
-
-                    if (!success && provider.recomputeError != null) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: customText(
-                            title: provider.recomputeError!,
-                            color: Colors.white,
-                          ),
-                          backgroundColor: Colors.redAccent,
-                        ),
-                      );
-                    }
-                  },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF4F46E5),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-              elevation: 0,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            customText(
+              title: selectedCount > 0
+                  ? 'Run Match for $selectedCount Job(s)'
+                  : 'Select Jobs to Recompute',
+              color: const Color(0xFF64748B),
+              fontWeight: FontWeight.w600,
+              fontSize: 12,
             ),
-            child: provider.isRecomputing
-                ? const Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                          color: Colors.white,
-                          strokeWidth: 2,
-                        ),
-                      ),
-                      SizedBox(width: 12),
-                      customText(
-                        title: 'Recomputing Matrix...',
-                        color: Colors.white,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ],
-                  )
-                : customText(
-                    title: selectedCount > 0
-                        ? 'Run Match for $selectedCount Job(s)'
-                        : 'Select Jobs to Recompute',
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 15,
-                  ),
-          ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                _buildModeButton(
+                  label: 'Mix',
+                  mode: null,
+                  color: const Color(0xFF4F46E5),
+                  anyLoading: provider.isRecomputing,
+                ),
+                const SizedBox(width: 10),
+                _buildModeButton(
+                  label: 'CP',
+                  mode: 'careerpreference',
+                  color: const Color(0xFF0D9488),
+                  anyLoading: provider.isRecomputing,
+                ),
+                const SizedBox(width: 10),
+                _buildModeButton(
+                  label: 'Profile',
+                  mode: 'profileexperience',
+                  color: const Color(0xFF9333EA),
+                  anyLoading: provider.isRecomputing,
+                ),
+              ],
+            ),
+          ],
         ),
       ),
       body: _isLoadingUser
@@ -1119,10 +1173,14 @@ class _RecomputeJobsScreenState extends State<RecomputeJobsScreen> {
                       Icon(
                         f.passed
                             ? Icons.check_circle_rounded
+                            : f.skipped
+                            ? Icons.remove_circle_rounded
                             : Icons.cancel_rounded,
                         size: 15,
                         color: f.passed
                             ? const Color(0xFF16A34A)
+                            : f.skipped
+                            ? const Color(0xFF94A3B8)
                             : const Color(0xFFDC2626),
                       ),
                       const SizedBox(width: 6),

@@ -352,14 +352,37 @@ class RecomputeDebugScoring {
   });
 
   factory RecomputeDebugScoring.fromJson(Map<String, dynamic> json) {
+    final rawComponents = json['components'];
+    List<RecomputeDebugScoreComponent> parsedComponents;
+    if (rawComponents is List) {
+      // FRESHER / CAREER_PREFERENCE shape: components is already the flat
+      // breakdown list, one entry per weighted component.
+      parsedComponents = rawComponents
+          .map(
+            (x) => RecomputeDebugScoreComponent.fromJson(
+              x as Map<String, dynamic>,
+            ),
+          )
+          .toList();
+    } else if (rawComponents is Map && rawComponents['breakdown'] is List) {
+      // EXPERIENCED shape: components = {formula, totalWeightUsed,
+      // breakdown: [...]} — the array lives one level deeper, and each
+      // entry uses score/contributionToFinal instead of
+      // candidateSide/jobSide/points/result.
+      parsedComponents = (rawComponents['breakdown'] as List)
+          .map(
+            (x) => RecomputeDebugScoreComponent.fromExperiencedBreakdown(
+              x as Map<String, dynamic>,
+            ),
+          )
+          .toList();
+    } else {
+      parsedComponents = [];
+    }
+
     return RecomputeDebugScoring(
       track: json['track']?.toString() ?? '',
-      components: List<RecomputeDebugScoreComponent>.from(
-        _asJsonList(json['components']).map(
-          (x) =>
-              RecomputeDebugScoreComponent.fromJson(x as Map<String, dynamic>),
-        ),
-      ),
+      components: parsedComponents,
       structuredScore: (json['structuredScore'] as num?)?.toDouble() ?? 0,
     );
   }
@@ -397,9 +420,61 @@ class RecomputeDebugScoreComponent {
     );
   }
 
+  /// The EXPERIENCED track's `components.breakdown[]` entries carry `score`
+  /// (0-100, pre-weighting) and `contributionToFinal` (the actual points
+  /// this component contributed) instead of `points`, and `candidateSide` /
+  /// `jobSide` come back as rich objects (e.g. `{source, value}` or
+  /// `{source, skills: [...]}`) rather than the FRESHER track's plain
+  /// string/list — [describe] already knows how to render those. `match` +
+  /// `scoreCalculation` give a real one-line explanation (e.g. "DIRECT —
+  /// band DIRECT -> 100.0%"); fall back to a bare score if the backend ever
+  /// omits both.
+  factory RecomputeDebugScoreComponent.fromExperiencedBreakdown(
+    Map<String, dynamic> json,
+  ) {
+    final score = (json['score'] as num?)?.toDouble() ?? 0;
+    final match = json['match']?.toString().trim();
+    final scoreCalculation = json['scoreCalculation']?.toString().trim();
+    final resultParts = [
+      if (match != null && match.isNotEmpty) match,
+      if (scoreCalculation != null && scoreCalculation.isNotEmpty)
+        scoreCalculation,
+    ];
+    return RecomputeDebugScoreComponent(
+      component: json['component']?.toString() ?? '',
+      weight: (json['weight'] as num?)?.toInt() ?? 0,
+      candidateSide: json['candidateSide'],
+      jobSide: json['jobSide'],
+      result: resultParts.isNotEmpty
+          ? resultParts.join(' — ')
+          : '${score % 1 == 0 ? score.toStringAsFixed(0) : score.toStringAsFixed(1)}% score',
+      points: (json['contributionToFinal'] as num?)?.toDouble() ?? 0,
+    );
+  }
+
+  /// Renders whichever shape a component's `candidateSide`/`jobSide` comes
+  /// back as. The EXPERIENCED track's `{source, value}` / `{source,
+  /// skills: [...]}` / `{source, text}` objects need a specific field
+  /// picked out — printing a raw Map would just show Dart's `{k: v, ...}`
+  /// syntax verbatim, which isn't meant for display.
   static String describe(dynamic value) {
     if (value == null) return '—';
-    if (value is List) return value.isEmpty ? '—' : value.join(', ');
+    if (value is List) {
+      return value.isEmpty ? '—' : value.map(describe).join(', ');
+    }
+    if (value is Map) {
+      if (value['value'] != null) return describe(value['value']);
+      if (value['text'] != null) return describe(value['text']);
+      if (value['skills'] is List) return describe(value['skills']);
+      if (value['experienceRequired'] != null) {
+        return describe(value['experienceRequired']);
+      }
+      final entries = value.entries.where(
+        (e) => e.key != 'source' && e.value != null,
+      );
+      if (entries.isEmpty) return '—';
+      return entries.map((e) => '${e.key}: ${describe(e.value)}').join(' • ');
+    }
     final text = value.toString().trim();
     return text.isEmpty ? '—' : text;
   }
@@ -482,6 +557,10 @@ class RecomputeDebugHardFilter {
   });
 
   bool get passed => result.toUpperCase() == 'PASS';
+  // Some hard filters (e.g. "lookingForJob" on /jobs/profileexperience)
+  // aren't applied at all for a given scoring mode and come back as
+  // "SKIPPED" rather than PASS/FAIL — that's neither a pass nor a failure.
+  bool get skipped => result.toUpperCase() == 'SKIPPED';
 
   factory RecomputeDebugHardFilter.fromJson(Map<String, dynamic> json) {
     return RecomputeDebugHardFilter(

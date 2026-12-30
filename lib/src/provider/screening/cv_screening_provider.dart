@@ -419,7 +419,11 @@ class CvScreeningProvider extends ChangeNotifier {
   String? _recomputeError;
   String? get recomputeError => _recomputeError;
 
-  Future<bool> triggerRecomputeJobs(int userId, {bool debug = false}) async {
+  Future<bool> triggerRecomputeJobs(
+    int userId, {
+    bool debug = false,
+    String? mode,
+  }) async {
     if (_selectedJobIds.isEmpty) {
       _recomputeError = 'Please select at least one job to recompute.';
       notifyListeners();
@@ -435,6 +439,7 @@ class CvScreeningProvider extends ChangeNotifier {
         userId: userId,
         jobIds: _selectedJobIds,
         debug: debug,
+        mode: mode,
       );
 
       _recomputedResults = response.resultData;

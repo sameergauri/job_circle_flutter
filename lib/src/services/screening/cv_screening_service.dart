@@ -61,14 +61,21 @@ class CvScreeningService {
     }
   }
 
-  // Recompute Recommendations API (POST /api/v1/recommendations/recompute/user/{userId}/jobs)
+  // Recompute Recommendations API. Three scoring modes share the same
+  // request/response shape, differing only by a URL suffix:
+  //   - null/empty (Mix)     -> POST .../jobs                 (profile + job
+  //     preference combined, same as before this was made selectable)
+  //   - 'careerpreference'   -> POST .../jobs/careerpreference (job_preference only)
+  //   - 'profileexperience'  -> POST .../jobs/profileexperience (profile/experience only)
   Future<RecomputeRecommendationResponse> recomputeUserJobs({
     required int userId,
     required List<int> jobIds,
     bool debug = false,
+    String? mode,
   }) async {
+    final suffix = (mode == null || mode.isEmpty) ? '' : '/$mode';
     final uri = Uri.parse(
-      '${GlobalConstants.recompute_user_jobs}$userId/jobs',
+      '${GlobalConstants.recompute_user_jobs}$userId/jobs$suffix',
     ).replace(queryParameters: {'debug': debug.toString()});
 
     final response = await http.post(
