@@ -7,7 +7,6 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:job_circle/custom_icon_url.dart';
-import 'package:job_circle/global.dart';
 import 'package:job_circle/src/constants/colors.dart';
 import 'package:job_circle/src/constants/enum.dart';
 import 'package:job_circle/src/model/business_page/business_home_page_model.dart';
@@ -20,15 +19,13 @@ import 'package:job_circle/src/provider/job_provider/job_page_provider.dart';
 import 'package:job_circle/src/screen/Jobs/job_detail_page.dart';
 import 'package:job_circle/src/screen/business_ats/business_ats_home_screen.dart';
 import 'package:job_circle/src/screen/business_job/Job_post_master_page.dart';
-import 'package:job_circle/src/screen/integrated_chat/chat_requests_screen.dart';
-import 'package:job_circle/src/screen/integrated_chat/integrated_chat_list_screen.dart';
 import 'package:job_circle/src/services/navigation/navigation_services.dart';
 import 'package:job_circle/src/utils/shared_preference/shared_preference.dart';
 import 'package:job_circle/src/widgets/button/custom_full_size_button.dart';
+import 'package:job_circle/src/widgets/custom/home_app_bar.dart';
 import 'package:job_circle/src/widgets/custom_network_image.dart';
 import 'package:job_circle/src/widgets/job/custom_job_card.dart';
 import 'package:job_circle/src/widgets/text/custom_text.dart';
-import 'package:job_circle/src/widgets/text_field/custom_dynamic_text_field.dart';
 import 'package:job_circle/src/widgets/text_field/custom_text_fielld_for_all.dart';
 import 'package:provider/provider.dart';
 
@@ -389,228 +386,14 @@ class _JobHomePageState extends State<JobHomePage> {
                     )
                   : SizedBox.shrink(),
               backgroundColor: customColors.bgColor,
-              appBar: AppBar(
-                elevation: 0,
-                backgroundColor: customColors.appbarColor,
-                titleSpacing: 0,
-                leading: IconButton(
-                  onPressed: () {
-                    widget.scaffoldKey.currentState?.openDrawer();
-                    // check the sim card is in the phone or not
-                    // context.read<LoginProvider>().verifySimCardConsistency(
-                    //   context,
-                    // );
-                  },
-                  icon: /* jobProvider.isLoading
-                      ? CircularProgressIndicator(
-                          color: Constants.darkBlue,
-                          strokeWidth: 0.5,
-                        )
-                      : */ CircleAvatar(
-                    radius: 30,
-                    backgroundColor: Constants.white,
-                    child: CircleAvatar(
-                      radius: 28,
-                      backgroundColor: customColors.circlebgColor,
-                      backgroundImage:
-                          userData?.userProfilePic != null &&
-                              userData?.userProfilePic != " " &&
-                              userData!.userProfilePic != "" &&
-                              userData.userProfilePic != "null"
-                          ? NetworkImage(
-                              "${GlobalConstants.Image_url}${userData.userProfilePic}",
-                            )
-                          : userData?.userGender == "Male"
-                          ? const AssetImage(CustomAssetUrl.maleicon)
-                                as ImageProvider
-                          : userData?.userGender == "Female"
-                          ? const AssetImage(CustomAssetUrl.femalicon)
-                                as ImageProvider
-                          : NetworkImage(CustomIconUrl.usericon),
-                    ),
-                  ),
-                ),
-                title: Padding(
-                  padding: const EdgeInsets.only(right: 10),
-                  child: DynamicHintTextField(
-                    focusNode: jobProvider.searchBarFocusNode,
-                    isGmail: true,
-                    onChanged: (value) {
-                      jobProvider.updateSearchQuery(value);
-                    },
-                    controller: searchController,
-                    hint: 'Search Jobs by Designation, Process, or Company',
-                  ),
-                ),
-                actions: [
-                  Padding(
-                    padding: const EdgeInsets.only(right: 12, left: 8),
-                    child: Row(
-                      children: [
-                        Consumer<IntegratedChatProvider>(
-                          builder: (context, provider, _) => InkWell(
-                            onTap: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => const ChatRequestsScreen(),
-                                ),
-                              );
-                            },
-                            child: Stack(
-                              clipBehavior: Clip.none,
-                              alignment: Alignment.center,
-                              children: [
-                                CustomNetworkImage(
-                                  height: 20,
-                                  width: 20,
-                                  imageUrl: CustomIconUrl.bellicon,
-                                  defaultIcon: Icons.notifications_outlined,
-                                  color: customColors.orangeLine,
-                                ),
-                                /* Icon(
-                                  Icons.notifications_outlined,
-                                  color: customColors.headingColor,
-                                ), */
-                                if (provider.pendingRequestCount > 0)
-                                  Positioned(
-                                    top: -4,
-                                    right: -6,
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 1,
-                                        vertical: 1,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: customColors.orangeLine,
-                                        borderRadius: BorderRadius.circular(10),
-                                      ),
-                                      constraints: const BoxConstraints(
-                                        minWidth: 12,
-                                      ),
-                                      child: customText(
-                                        title: provider.pendingRequestCount > 99
-                                            ? '99+'
-                                            : '${provider.pendingRequestCount}',
-                                        fontSize: 6,
-                                        color: Colors.white,
-                                        textAlign: TextAlign.center,
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        SizedBox(width: 20),
-                        Consumer<IntegratedChatProvider>(
-                          builder: (context, provider, _) => InkWell(
-                            onTap: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) =>
-                                      const IntegratedChatListScreen(),
-                                ),
-                              );
-                            },
-                            child: Stack(
-                              clipBehavior: Clip.none,
-                              alignment: Alignment.center,
-                              children: [
-                                Image.asset(
-                                  CustomAssetUrl.wschat,
-                                  height: 24,
-                                  // color: Constants.subtitleclr,
-                                ),
-                                /*  CustomNetworkImage(
-                                  height: 24,
-                                  width: 24,
-                                  imageUrl: CustomIconUrl.messageicon,
-                                  defaultIcon: Icons.error_outline,
-                                ), */
-                                /*  Icon(
-                                  Icons.chat_bubble_outline_outlined,
-                                  color: customColors.subtitleTextColor,
-                                ), */
-                                if (provider.totalUnreadCount > 0)
-                                  Positioned(
-                                    top: -4,
-                                    right: -6,
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 1,
-                                        vertical: 1,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: customColors.orangeLine,
-                                        borderRadius: BorderRadius.circular(10),
-                                      ),
-                                      constraints: const BoxConstraints(
-                                        minWidth: 12,
-                                      ),
-                                      child: customText(
-                                        title: provider.totalUnreadCount > 99
-                                            ? '99+'
-                                            : '${provider.totalUnreadCount}',
-                                        fontSize: 6,
-                                        color: Colors.white,
-                                        textAlign: TextAlign.center,
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  /*  IconButton(
-                    onPressed: () {
-                      NavigationService.push(ChatListScreen());
-                    },
-                    icon: Stack(
-                      children: [
-                        Image.asset(
-                          CustomAssetUrl.chaticon,
-                          height: 24,
-                          color: Constants.subtitleclr,
-                        ),
-                        Positioned(
-                          right: -2, // Adjust these to move the badge corner
-                          top: -2,
-                          child: StreamUnreadIndicator(),
-                        ),
-                      ],
-                    ),
-                  ), */
-                ],
-                /*  actions: [   //TODO:: Hide city selector
-                  InkWell(
-                    onTap: () {
-                      _showCityBottomSheet();
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.only(
-                        top: 0, // No top padding
-                        right: 15,
-                        left: 10,
-                      ),
-                      child: customText(
-                        color: Constants.darkBlue,
-                        fontWeight: FontWeight.bold,
-                        title:
-                            selectedCityFromProvider != null &&
-                                selectedCityFromProvider != ""
-                            ? selectedCityFromProvider == "Maharashtra"
-                                  ? "WFH / Remote"
-                                  : selectedCityFromProvider
-                            : "Select City",
-                      ),
-                    ),
-                  ),
-                ], */
+              appBar: HomeAppBar(
+                scaffoldKey: widget.scaffoldKey,
+                searchController: searchController,
+                searchFocusNode: jobProvider.searchBarFocusNode,
+                searchHint: 'Search Jobs by Designation, Process, or Company',
+                onSearchChanged: (value) {
+                  jobProvider.updateSearchQuery(value);
+                },
               ),
               body:
                   /*  selectedCityFromProvider == null ||  //TODO:: Hide city selector

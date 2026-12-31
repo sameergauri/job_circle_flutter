@@ -34,7 +34,7 @@ class _BottomNavBarState extends State<BottomNavBar> {
   int currentIndex = 0;
 
   late final List<Widget> pages = [
-    HomeScreen(),
+    HomeScreen(scaffoldKey: _scaffoldKey),
     JobHomePage(scaffoldKey: _scaffoldKey), // new job page as per new api
     const ATSHomePage(),
     //  ELearingHomePage()

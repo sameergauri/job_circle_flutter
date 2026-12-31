@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:job_circle/global.dart';
 import 'package:job_circle/src/model/job_model/job_filter_model.dart';
 import 'package:job_circle/src/model/job_model/job_home_page_model.dart';
+import 'package:job_circle/src/model/job_model/recommend_job_model.dart';
 
 class JobServices {
   Future<Map<String, dynamic>> fetchJobs({
@@ -133,8 +134,10 @@ class JobServices {
       return null;
     }
   } */
-  // Nayi API se recommended job IDs fetch karne ka logic
-  Future<List<int>> fetchRecommendedJobIds({
+  // Nayi API se recommended jobs ka meta (jobId + matchScore + matchSource)
+  // fetch karne ka logic. Full job details yahan se nahi aate — caller
+  // inhi jobId ko already-fetched main job list ke saath match karta hai.
+  Future<List<RecommendedJobMeta>> fetchRecommendedJobsMeta({
     required String userId,
     int page = 0,
     int size = 20,
@@ -153,7 +156,7 @@ class JobServices {
       GlobalConstants.fetchNewRecmendJob,
     ).replace(queryParameters: queryParams);
 
-    print('Fetching recommended job IDs: $uri');
+    print('Fetching recommended jobs: $uri');
 
     try {
       final response = await http.get(uri);
@@ -161,19 +164,21 @@ class JobServices {
         final jsonData = json.decode(response.body);
         final List content = jsonData['resultData']?['content'] ?? [];
 
-        // Response se saari jobId extract kar ke int list banana
-        final List<int> jobIds = content
-            .map<int?>((item) => item['jobId'] as int?)
-            .whereType<int>()
+        return content
+            .whereType<Map>()
+            .map(
+              (item) => RecommendedJobMeta.fromJson(
+                Map<String, dynamic>.from(item),
+              ),
+            )
+            .where((meta) => meta.jobId != 0)
             .toList();
-
-        return jobIds;
       } else {
         print('Failed to fetch recommendations: ${response.statusCode}');
         return [];
       }
     } catch (e) {
-      print('Error fetching recommended job IDs: $e');
+      print('Error fetching recommended jobs: $e');
       return [];
     }
   }

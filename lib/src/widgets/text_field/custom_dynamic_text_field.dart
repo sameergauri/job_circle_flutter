@@ -27,6 +27,17 @@ class DynamicHintTextField extends StatefulWidget {
   final Function? onTab;
   final bool? headline;
 
+  /// Words that rotate through the animated placeholder (e.g. "Search job
+  /// by 'Role'"). Defaults to the Jobs home tab's original `["Role",
+  /// "Process", "Skills"]` so every existing caller keeps its exact current
+  /// wording; pass a different list for a page that searches something
+  /// else.
+  final List<String>? dynamicHintWords;
+
+  /// Static text shown before the rotating [dynamicHintWords] word.
+  /// Defaults to the Jobs home tab's original `"Search job by "`.
+  final String? staticHintPrefix;
+
   const DynamicHintTextField({
     super.key,
     required this.controller,
@@ -47,6 +58,8 @@ class DynamicHintTextField extends StatefulWidget {
     this.isSearch,
     this.headline,
     this.focusNode,
+    this.dynamicHintWords,
+    this.staticHintPrefix,
   });
 
   @override
@@ -55,11 +68,11 @@ class DynamicHintTextField extends StatefulWidget {
 
 class _DynamicHintTextFieldState extends State<DynamicHintTextField>
     with SingleTickerProviderStateMixin {
-  final List<String> dynamicParts = ["Role", "Process", "Skills"];
+  late final List<String> dynamicParts;
   int _currentIndex = 0;
   Timer? _timer;
 
-  String get _staticPrefix => "Search job by ";
+  late final String _staticPrefix;
   String get _currentDynamicHint => dynamicParts[_currentIndex];
 
   FocusNode focusNode = FocusNode();
@@ -67,6 +80,8 @@ class _DynamicHintTextFieldState extends State<DynamicHintTextField>
   @override
   void initState() {
     super.initState();
+    dynamicParts = widget.dynamicHintWords ?? const ["Role", "Process", "Skills"];
+    _staticPrefix = widget.staticHintPrefix ?? "Search job by ";
     _timer = Timer.periodic(const Duration(seconds: 3), (timer) {
       setState(() {
         _currentIndex = (_currentIndex + 1) % dynamicParts.length;

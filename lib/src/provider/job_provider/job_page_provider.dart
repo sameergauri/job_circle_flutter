@@ -25,8 +25,13 @@ class JobProvider extends ChangeNotifier {
   final FocusNode _searchBarFocusNode = FocusNode();
   List<JobContent> _recommendedJobs = [];
   bool _isAiOverallEnabled = false;
-
-  
+  // Home screen's grouping of the same recommended jobs by the API's
+  // `matchSource`: profile = PROFILE + BOTH, career preference =
+  // CAREER_PREFERENCE + BOTH, mix = every row. Each sorted by matchScore
+  // (highest first).
+  List<RecommendedJobEntry> _profileRecommendedJobs = [];
+  List<RecommendedJobEntry> _careerPrefRecommendedJobs = [];
+  List<RecommendedJobEntry> _mixRecommendedJobs = [];
 
   // Getters
   List<JobContent> get jobs => _jobs;
@@ -40,7 +45,12 @@ class JobProvider extends ChangeNotifier {
   bool get recommendLoading => _recommendLoading;
   FocusNode get searchBarFocusNode => _searchBarFocusNode;
   List<JobContent> get recommendedJobs => _recommendedJobs;
-    bool get isAiOverallEnabled => _isAiOverallEnabled;
+  List<RecommendedJobEntry> get profileRecommendedJobs =>
+      _profileRecommendedJobs;
+  List<RecommendedJobEntry> get careerPrefRecommendedJobs =>
+      _careerPrefRecommendedJobs;
+  List<RecommendedJobEntry> get mixRecommendedJobs => _mixRecommendedJobs;
+  bool get isAiOverallEnabled => _isAiOverallEnabled;
 
   Future<void> fetchJobs({
     bool isRefresh = false,
@@ -65,7 +75,7 @@ class JobProvider extends ChangeNotifier {
 
     final result = await _jobServices.fetchJobs(
       applyCityFilter: applyCityFilter,
-     // selectedCity: _selectedCity,
+      // selectedCity: _selectedCity,
       userId: SharedPrefsHelper.getInt(ESharedPreferences.user_id).toString(),
     );
 
@@ -81,7 +91,7 @@ class JobProvider extends ChangeNotifier {
     });
   }
 
-Future<void> fetchRecomendJob() async {
+  Future<void> fetchRecomendJob() async {
     final userId = SharedPrefsHelper.getInt(
       ESharedPreferences.user_id,
     ).toString();
@@ -97,25 +107,69 @@ Future<void> fetchRecomendJob() async {
       // Agar setting disabled hai, toh aage call nahi karni
       if (!_isAiOverallEnabled) {
         _recommendedJobs = [];
+        _profileRecommendedJobs = [];
+        _careerPrefRecommendedJobs = [];
+        _mixRecommendedJobs = [];
         return;
       }
 
       // 2. Setting enabled hone par hi Recommendations API call karein
-      final List<int> recommendedIds = await _jobServices
-          .fetchRecommendedJobIds(userId: userId);
+      final List<RecommendedJobMeta> recommendedMeta = await _jobServices
+          .fetchRecommendedJobsMeta(userId: userId);
 
       // 3. Normal jobs ke sath match karein
-      if (recommendedIds.isNotEmpty && _allJobs.isNotEmpty) {
+      if (recommendedMeta.isNotEmpty && _allJobs.isNotEmpty) {
+        final recommendedIds = recommendedMeta.map((m) => m.jobId).toSet();
         _recommendedJobs = _allJobs.where((job) {
           return job.id != null && recommendedIds.contains(job.id);
         }).toList();
+
+        final jobsById = {
+          for (final job in _allJobs)
+            if (job.id != null) job.id!: job,
+        };
+        // Highest matchScore first, within each bucket.
+        final sortedMeta = List<RecommendedJobMeta>.from(recommendedMeta)
+          ..sort((a, b) => b.matchScore.compareTo(a.matchScore));
+        List<RecommendedJobEntry> bucketFor(bool Function(String?) matches) =>
+            sortedMeta
+                .where((m) => matches(m.matchSource))
+                .map((m) {
+                  final job = jobsById[m.jobId];
+                  if (job == null) return null;
+                  return RecommendedJobEntry(
+                    job: job,
+                    matchScore: m.matchScore,
+                    matchLabel: m.matchLabel,
+                  );
+                })
+                .whereType<RecommendedJobEntry>()
+                .toList();
+
+        // "Based on profile" = PROFILE + BOTH, "Based on career preference"
+        // = CAREER_PREFERENCE + BOTH, "Mix" = every row regardless of
+        // matchSource (including null/untagged ones) — so BOTH-sourced jobs
+        // intentionally appear in all three, not just one.
+        _profileRecommendedJobs = bucketFor(
+          (s) => s == 'PROFILE' || s == 'BOTH',
+        );
+        _careerPrefRecommendedJobs = bucketFor(
+          (s) => s == 'CAREER_PREFERENCE' || s == 'BOTH',
+        );
+        _mixRecommendedJobs = bucketFor((_) => true);
       } else {
         _recommendedJobs = [];
+        _profileRecommendedJobs = [];
+        _careerPrefRecommendedJobs = [];
+        _mixRecommendedJobs = [];
       }
     } catch (e, stackTrace) {
       print('Error mapping recommended jobs: $e');
       print(stackTrace);
       _recommendedJobs = [];
+      _profileRecommendedJobs = [];
+      _careerPrefRecommendedJobs = [];
+      _mixRecommendedJobs = [];
     } finally {
       _recommendLoading = false;
       notifyListeners();

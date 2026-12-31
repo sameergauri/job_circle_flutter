@@ -1,5 +1,51 @@
 import 'dart:convert';
 
+import 'package:job_circle/src/model/job_model/job_home_page_model.dart';
+
+/// A recommended job's full display details ([job], from the already-fetched
+/// main job list) paired with its [matchScore] from the recommendations API —
+/// used by the Home screen's recommendation sections to show a match badge
+/// on the card.
+class RecommendedJobEntry {
+  final JobContent job;
+  final double matchScore;
+  final String? matchLabel;
+
+  RecommendedJobEntry({
+    required this.job,
+    required this.matchScore,
+    this.matchLabel,
+  });
+}
+
+/// One entry of `/api/v1/recommendations/jobs`'s `resultData.content[]` —
+/// just the fields needed to sort/bucket recommendations by source; the
+/// full job details for display are looked up from the already-fetched
+/// main job list by [jobId] (see `JobProvider.fetchRecomendJob`), the same
+/// way the existing Recommended-tab matching already works.
+class RecommendedJobMeta {
+  final int jobId;
+  final double matchScore;
+  final String? matchSource;
+  final String? matchLabel;
+
+  RecommendedJobMeta({
+    required this.jobId,
+    required this.matchScore,
+    this.matchSource,
+    this.matchLabel,
+  });
+
+  factory RecommendedJobMeta.fromJson(Map<String, dynamic> json) {
+    return RecommendedJobMeta(
+      jobId: (json['jobId'] as num?)?.toInt() ?? 0,
+      matchScore: (json['matchScore'] as num?)?.toDouble() ?? 0,
+      matchSource: json['matchSource'] as String?,
+      matchLabel: json['matchLabel'] as String?,
+    );
+  }
+}
+
 class RecommendJobModel {
   Data? data;
 
