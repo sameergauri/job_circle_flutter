@@ -75,11 +75,21 @@ class _DynamicHintTextFieldState extends State<DynamicHintTextField>
   late final String _staticPrefix;
   String get _currentDynamicHint => dynamicParts[_currentIndex];
 
-  FocusNode focusNode = FocusNode();
+  // Honors an externally-supplied FocusNode when the caller passes one —
+  // a caller whose own ancestor rebuilds for unrelated reasons (e.g. a
+  // TabController being recreated when a tab count changes) needs this
+  // field's focus to survive that, which a fresh internal FocusNode every
+  // time can't do. Falls back to an internal FocusNode, owned and disposed
+  // here, when no caller-supplied one is given — unchanged for every
+  // existing caller.
+  late final FocusNode focusNode;
+  late final bool _ownsFocusNode;
 
   @override
   void initState() {
     super.initState();
+    _ownsFocusNode = widget.focusNode == null;
+    focusNode = widget.focusNode ?? FocusNode();
     dynamicParts = widget.dynamicHintWords ?? const ["Role", "Process", "Skills"];
     _staticPrefix = widget.staticHintPrefix ?? "Search job by ";
     _timer = Timer.periodic(const Duration(seconds: 3), (timer) {
@@ -92,6 +102,7 @@ class _DynamicHintTextFieldState extends State<DynamicHintTextField>
   @override
   void dispose() {
     _timer?.cancel();
+    if (_ownsFocusNode) focusNode.dispose();
     super.dispose();
   }
 
